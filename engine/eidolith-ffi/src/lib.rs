@@ -2,6 +2,8 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
 pub mod engine_v2;
+#[cfg(feature = "horizon-v2")]
+pub mod horizon_v2;
 pub mod runtime_v2;
 pub mod worldforge_v1;
 

@@ -11,4 +11,12 @@ name = "eidolith-ffi"
 version = "0.1.0"
 dependencies = [
  "eidolith",
+ "eidolith-horizon",
+]
+
+[[package]]
+name = "eidolith-horizon"
+version = "0.1.0"
+dependencies = [
+ "eidolith",
 ]
