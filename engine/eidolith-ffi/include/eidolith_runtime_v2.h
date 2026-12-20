@@ -13,8 +13,9 @@ extern "C" {
 typedef struct EidolithRuntime EidolithRuntime;
 typedef struct EidolithAudioStream EidolithAudioStream;
 
-/* Initialize abi_version and struct_size. Zero any reserved fields. Do not
- * use packed structs: this header follows the standard platform C ABI. */
+/* Initialize abi_version and struct_size. Zero any reserved fields unless
+ * sending a known lifecycle state in StepInput.reserved[0] (see SENTINEL's
+ * LifecycleState). Do not pack these standard platform C ABI structures. */
 typedef struct EidolithRuntimeConfigV2 {
     uint32_t abi_version;
     uint32_t struct_size;

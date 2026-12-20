@@ -29,7 +29,10 @@ jobs:
       - name: Software Vulkan sample
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y libvulkan-dev mesa-vulkan-drivers
+          sudo apt-get install -y libvulkan-dev mesa-vulkan-drivers glslc
+          for shader in native/lumen/shaders/* native/compute/*.comp; do
+            glslc -O --target-env=vulkan1.1 "$shader" -o "$RUNNER_TEMP/$(basename "$shader").spv"
+          done
           cargo build --manifest-path engine/eidolith-ffi/Cargo.toml --locked --offline --release
           cmake -S engine/eidolith-client-demo -B build/client
           cmake --build build/client

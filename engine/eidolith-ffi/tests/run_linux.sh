@@ -13,3 +13,8 @@ printf '#include "eidolith_frame_v1.h"\n' |
   "$root/tests/frame_v1.cpp" "$target/release/libeidolith_ffi.a" \
   -pthread -ldl -lm -o "$work/frame_v1"
 "$work/frame_v1" "$fixture"
+
+"${CC:-cc}" -I"$root/include" -std=c11 -Werror -Wall -Wextra -pedantic \
+  "$root/tests/runtime_v2.c" "$target/release/libeidolith_ffi.a" \
+  -pthread -ldl -lm -o "$work/runtime_v2"
+"$work/runtime_v2"
