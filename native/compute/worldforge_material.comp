@@ -1,0 +1,33 @@
+// SPDX-License-Identifier: Apache-2.0
+// WorldForge host material plane v1. Storage words are little endian.
+#version 450
+layout(local_size_x = 64) in;
+layout(set = 0, binding = 0, std430) readonly buffer InputPlane { uint cells[]; };
+layout(set = 0, binding = 1, std430) writeonly buffer OutputPlane { uint pixels[]; };
+layout(push_constant) uniform Limits { uint count; };
+
+const uvec3 palette[12] = uvec3[](
+    uvec3(111, 172, 210), uvec3(19, 103, 157), uvec3(240, 82, 26),
+    uvec3(122, 80, 55), uvec3(103, 110, 126), uvec3(192, 220, 235),
+    uvec3(72, 166, 158), uvec3(204, 169, 104), uvec3(107, 137, 196),
+    uvec3(49, 38, 63), uvec3(36, 31, 47), uvec3(43, 53, 71));
+
+uint color(uint packed) {
+    uint material = packed & 255u;
+    uint moisture = (packed >> 8u) & 255u;
+    uint light = (packed >> 16u) & 255u;
+    uint geology = packed >> 24u;
+    // Host rejects reserved classes. Keep shader defensive if used standalone.
+    if (material >= 12u) return 0xffff00ffu;
+    uvec3 base = palette[material];
+    bool illuminated = material == 0u || material == 2u;
+    uint shade = illuminated ? 200u + light / 5u : 80u + light * 175u / 255u;
+    uvec3 tint = uvec3(geology / 5u, moisture / 6u, moisture / 4u + geology / 10u);
+    uvec3 rgb = min(((base + tint) * shade + uvec3(127u)) / 255u, uvec3(255u));
+    return rgb.r | (rgb.g << 8u) | (rgb.b << 16u) | 0xff000000u;
+}
+
+void main() {
+    uint i = gl_GlobalInvocationID.x;
+    if (i < count) pixels[i] = color(cells[i]);
+}
