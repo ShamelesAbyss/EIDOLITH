@@ -3,7 +3,28 @@
 use crate::chunk::{Chunk, Viewport, CHUNK_SIDE};
 use crate::genesis::{self, stream::Stream, Cell, Habitat, Matter, Size};
 
+pub mod population;
+pub mod region_store;
+pub mod scheduling;
+pub mod terrain;
+
 pub const GENERATOR_VERSION: u16 = 1;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(u16)]
+pub enum Profile {
+    Classic = GENERATOR_VERSION,
+    Continental = 2,
+}
+
+impl Profile {
+    fn terrain(self, key: WorldKey) -> Option<terrain::TerrainProfile> {
+        match self {
+            Self::Classic => None,
+            Self::Continental => Some(terrain::TerrainProfile::new(key)),
+        }
+    }
+}
 const MAGIC: &[u8; 4] = b"EWFG";
 const HEADER: usize = 4 + 2 + 16 + 8 + 1;
 pub const MAX_EDITS: usize = 262_144;
@@ -24,10 +45,10 @@ impl WorldKey {
         genesis::World { size: self.size, seed: self.seed }
     }
 
-    fn header(self) -> [u8; HEADER] {
+    fn header(self, profile: Profile) -> [u8; HEADER] {
         let mut bytes = [0; HEADER];
         bytes[..4].copy_from_slice(MAGIC);
-        bytes[4..6].copy_from_slice(&GENERATOR_VERSION.to_le_bytes());
+        bytes[4..6].copy_from_slice(&(profile as u16).to_le_bytes());
         bytes[6..22].copy_from_slice(&self.id);
         bytes[22..30].copy_from_slice(&self.seed.to_le_bytes());
         bytes[30] = self.size as u8;
@@ -67,15 +88,28 @@ pub enum SaveError {
 
 pub struct WorldSession {
     key: WorldKey,
+    profile: Profile,
+    terrain: Option<terrain::TerrainProfile>,
     stream: Stream,
 }
 
 impl WorldSession {
     pub fn new(key: WorldKey, resident_cap: usize, edit_cap: usize) -> Option<Self> {
+        Self::new_with_profile(key, resident_cap, edit_cap, Profile::Classic)
+    }
+
+    pub fn new_with_profile(
+        key: WorldKey,
+        resident_cap: usize,
+        edit_cap: usize,
+        profile: Profile,
+    ) -> Option<Self> {
         if key.id == [0; 16] || edit_cap > MAX_EDITS {
             return None;
         }
-        Some(Self { key, stream: Stream::new(key.base(), resident_cap, edit_cap)? })
+        let terrain = profile.terrain(key);
+        let stream = Stream::new(key.base(), resident_cap, edit_cap)?.with_terrain(terrain);
+        Some(Self { key, profile, terrain, stream })
     }
 
     pub fn key(&self) -> WorldKey {
@@ -83,7 +117,10 @@ impl WorldSession {
     }
 
     pub fn surface(&self, x: i32) -> Option<i32> {
-        self.key.base().surface(x)
+        match self.terrain {
+            Some(terrain) => terrain.column(x).map(|column| column.surface_y),
+            None => self.key.base().surface(x),
+        }
     }
 
     pub fn advance(&mut self, view: Viewport, chunk_budget: usize) -> Option<bool> {
@@ -94,10 +131,29 @@ impl WorldSession {
         self.stream.resident()
     }
 
+    pub fn resident_keys(&self) -> impl Iterator<Item = Chunk> + '_ {
+        self.stream.resident_keys()
+    }
+
+    /// Load a finished worker result only after its ticket is accepted by the
+    /// issuing scheduler. Reapply session edits at the point of publication.
+    pub fn publish_prepared(
+        &mut self,
+        scheduler: &mut scheduling::Scheduler,
+        prepared: scheduling::PreparedChunk,
+    ) -> Result<bool, scheduling::CompletionError> {
+        let ready = scheduler.finish(prepared)?;
+        let job = ready.job();
+        if job.world() != self.key || job.profile() != self.profile {
+            return Ok(false);
+        }
+        Ok(self.stream.admit_prepared(job.chunk(), ready.into_cells()))
+    }
+
     pub fn sample(&self, x: i32, y: i32) -> Option<Sample> {
         let cell = self.stream.get(x, y)?;
         let base = self.key.base();
-        let depth = y - base.surface(x)?;
+        let depth = y - self.surface(x)?;
         // Shared continuous lattice; descriptor placement is independent of camera,
         // chunk order, edit order, and region load timing.
         let province = base.field(x, y, 224, 112, 200);
@@ -174,7 +230,7 @@ impl WorldSession {
     pub fn snapshot(&self) -> Vec<u8> {
         let body = self.stream.snapshot();
         let mut bytes = Vec::with_capacity(HEADER + body.len());
-        bytes.extend(self.key.header());
+        bytes.extend(self.key.header(self.profile));
         bytes.extend(body);
         bytes
     }
@@ -182,20 +238,32 @@ impl WorldSession {
     /// Requires the expected ID, seed and size from the host's world catalog.
     /// Old saves must continue through the host's existing reader.
     pub fn reopen(key: WorldKey, resident_cap: usize, edit_cap: usize, bytes: &[u8]) -> Result<Self, SaveError> {
+        Self::reopen_with_profile(key, resident_cap, edit_cap, Profile::Classic, bytes)
+    }
+
+    pub fn reopen_with_profile(
+        key: WorldKey,
+        resident_cap: usize,
+        edit_cap: usize,
+        profile: Profile,
+        bytes: &[u8],
+    ) -> Result<Self, SaveError> {
         if bytes.get(..4) != Some(MAGIC) {
             return Err(SaveError::ForeignFormat);
         }
-        if bytes.get(4..6) != Some(&GENERATOR_VERSION.to_le_bytes()) {
+        if bytes.get(4..6) != Some(&(profile as u16).to_le_bytes()) {
             return Err(SaveError::UnsupportedGenerator);
         }
-        if bytes.get(..HEADER) != Some(&key.header()) {
+        if bytes.get(..HEADER) != Some(&key.header(profile)) {
             return Err(SaveError::WrongWorld);
         }
         if key.id == [0; 16] || edit_cap > MAX_EDITS {
             return Err(SaveError::InvalidBody);
         }
-        let stream = Stream::restore(key.base(), resident_cap, edit_cap, &bytes[HEADER..])
-            .ok_or(SaveError::InvalidBody)?;
-        Ok(Self { key, stream })
+        let terrain = profile.terrain(key);
+        let stream = Stream::restore_with_terrain(
+            key.base(), resident_cap, edit_cap, &bytes[HEADER..], terrain,
+        ).ok_or(SaveError::InvalidBody)?;
+        Ok(Self { key, profile, terrain, stream })
     }
 }

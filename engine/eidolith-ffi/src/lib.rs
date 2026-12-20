@@ -3,6 +3,7 @@
 
 pub mod engine_v2;
 pub mod runtime_v2;
+pub mod worldforge_v1;
 
 use eidolith::frame::{Frame, FrameBuilder, FrameError, Material, MAX_CELLS, PACKET_HEADER_LEN};
 use std::cell::RefCell;

@@ -61,3 +61,30 @@ cargo run --manifest-path engine/eidolith/Cargo.toml --locked --offline --releas
 
 The survey counts generated water and deposits, retains at most three chunks
 at once, and edits and reopens a slot for each seed. It does not run a renderer.
+
+## Continental profile (opt-in)
+
+`Profile::Continental` selects generator 2, not an upgrade of an existing
+world. The same seed can generate either profile; the save envelope pins the
+one selected at creation. Generation 1 (Classic) reopens exactly as before.
+The two profiles reject each other's save bodies. The generic C header
+`eidolith_worldforge_v1.h` keeps generator selection separate from ABI version.
+
+Continental blends continental uplift, regional ridges, local slopes and
+maritime climate. It includes two oceans, natural caves, separate deep
+biomes, and an Infernum magma sea above bedrock. A population query can use
+the chosen profile for candidate habitat and terrain support. The game still
+owns actor instantiation, behavior updates, persistent discoveries and loot.
+
+The scheduler can prepare profile-specific immutable chunks off the owner
+thread. Its receipts fence stale jobs after viewport, profile and world
+changes. The owner must supply worker execution and eviction policy. A result
+is only admitted to a matching session while it has room, and saved edits
+are reapplied immediately before publication. A prepared chunk must never
+replace an already-resident chunk.
+
+Unix region storage is a separate primitive for atomically replacing one
+bounded, world-bound region payload, not an automatic region pager or a
+multi-region save transaction. The current session snapshot is still sparse
+and bounded; the host can adopt the region store separately.
+[Seed Atlas](worldforge-atlas.md) compares independently streamed sections.

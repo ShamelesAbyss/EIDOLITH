@@ -139,3 +139,32 @@ fn host_projection_writes_one_complete_row_major_plane_only() {
     let invalid = Viewport { left: i32::MIN, right: i32::MAX, ..seam };
     assert_eq!(w.write_viewport(invalid, &mut plane, |_, _, _| panic!("invalid bounds")), None);
 }
+
+#[test]
+fn continental_profile_streams_its_own_cells_and_refuses_classic_reopen() {
+    use eidolith::worldforge::terrain::TerrainProfile;
+    use eidolith::worldforge::Profile;
+    let k = key(2, -17, Size::Medium);
+    let classic = WorldSession::new(k, 1, 16).unwrap();
+    let profile = TerrainProfile::new(k);
+    let mut inland = WorldSession::new_with_profile(k, 1, 16, Profile::Continental).unwrap();
+    let x = (-1000..1000).find(|&x| classic.surface(x) != inland.surface(x)).unwrap();
+    let y = inland.surface(x).unwrap();
+    load(&mut inland, x, y);
+    let base = profile.cell(x, y).unwrap();
+    assert_eq!(inland.sample(x, y).unwrap().cell, base);
+    assert_ne!(base.matter, Matter::Air);
+    inland.edit(x, y, Matter::Air).unwrap();
+    let save = inland.snapshot();
+    assert_eq!(save.get(4..6), Some(&[2u8, 0][..]));
+    assert_eq!(WorldSession::reopen(k, 1, 16, &save).err(), Some(SaveError::UnsupportedGenerator));
+    assert_eq!(
+        WorldSession::reopen_with_profile(k, 1, 16, Profile::Continental, &classic.snapshot()).err(),
+        Some(SaveError::UnsupportedGenerator)
+    );
+    let mut inland = WorldSession::reopen_with_profile(k, 1, 16, Profile::Continental, &save).unwrap();
+    load(&mut inland, x, y);
+    assert_eq!(inland.sample(x, y).unwrap().cell.matter, Matter::Air);
+    inland.edit(x, y, base.matter).unwrap();
+    assert_eq!(inland.sample(x, y).unwrap().cell, base);
+}
