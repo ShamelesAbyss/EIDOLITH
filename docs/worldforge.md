@@ -36,6 +36,9 @@ Coordinates are signed horizontally and grow down vertically.
    GENESIS Matter or Deposit discriminants into Vesperwake tile IDs. Collision,
    mining, rendering, and save should all read the same authoritative session.
    Water and lava need explicit game behavior, not a conversion to stone.
+   `write_viewport` provides a bounded, row-major byte plane once all chunks
+   are loaded. The host supplies palette and visibility rules; incomplete
+   views leave the output untouched.
 4. Persist the game state and engine snapshot in one host-owned atomic
    transaction. An EWFG snapshot is a bounded, validated body, not an atomic
    file writer or an authenticated container. Preserve the previous valid slot

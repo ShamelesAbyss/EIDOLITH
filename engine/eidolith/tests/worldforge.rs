@@ -122,3 +122,20 @@ fn the_generator_places_distinct_deposits_in_their_own_geology() {
     }
     assert_eq!(seen, [true; 3]);
 }
+
+#[test]
+fn host_projection_writes_one_complete_row_major_plane_only() {
+    let mut w = WorldSession::new(key(1, 18, Size::Tiny), 4, 8).unwrap();
+    let seam = Viewport { left: -2, top: 191, right: 2, bottom: 193 };
+    let mut plane = [255; 16];
+    assert_eq!(w.advance(seam, 1), Some(false));
+    assert_eq!(w.write_viewport(seam, &mut plane, |_, _, _| panic!("partial projection")), None);
+    assert_eq!(plane, [255; 16]);
+    assert_eq!(w.advance(seam, 3), Some(true));
+    assert_eq!(w.write_viewport(seam, &mut plane[..14], |_, _, _| panic!("short output")), None);
+    assert_eq!(plane, [255; 16]);
+    assert_eq!(w.write_viewport(seam, &mut plane, |x, y, _| ((y - 191) * 5 + x + 2) as u8), Some(15));
+    assert_eq!(plane, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 255]);
+    let invalid = Viewport { left: i32::MIN, right: i32::MAX, ..seam };
+    assert_eq!(w.write_viewport(invalid, &mut plane, |_, _, _| panic!("invalid bounds")), None);
+}

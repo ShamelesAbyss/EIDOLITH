@@ -1,6 +1,6 @@
 //! Versioned, opt-in procedural worlds. No VSPR, JNI, renderer or disk dependencies.
 //! The host allocates a durable world ID independent of the seed and owns atomic I/O.
-use crate::chunk::Viewport;
+use crate::chunk::{Chunk, Viewport, CHUNK_SIDE};
 use crate::genesis::{self, stream::Stream, Cell, Habitat, Matter, Size};
 
 pub const GENERATOR_VERSION: u16 = 1;
@@ -130,6 +130,45 @@ impl WorldSession {
     pub fn edit(&mut self, x: i32, y: i32, value: Matter) -> Option<()> {
         self.stream.edit(x, y, value)
     }
+    /// Project a ready viewport into the row-major byte plane used by current
+    /// hosts. The caller owns the material table and ore-visibility policy.
+    /// Never publishes a partial plane if a chunk is still loading.
+    pub fn write_viewport(
+        &self,
+        view: Viewport,
+        out: &mut [u8],
+        mut material_id: impl FnMut(i32, i32, Sample) -> u8,
+    ) -> Option<usize> {
+        let world = self.key.base();
+        if !world.contains(view.left, view.top)
+            || !world.contains(view.right, view.bottom)
+            || view.left > view.right
+            || view.top > view.bottom
+        {
+            return None;
+        }
+        let cols = usize::try_from(view.right - view.left + 1).ok()?;
+        let rows = usize::try_from(view.bottom - view.top + 1).ok()?;
+        let count = cols.checked_mul(rows)?;
+        if count > out.len() {
+            return None;
+        }
+        let first = Chunk::from_world(view.left, view.top);
+        let last = Chunk::from_world(view.right, view.bottom);
+        for cy in first.y..=last.y {
+            for cx in first.x..=last.x {
+                self.stream.get(cx * CHUNK_SIDE, cy * CHUNK_SIDE)?;
+            }
+        }
+        for (dst, (x, y)) in out[..count].iter_mut().zip(
+            (view.top..=view.bottom)
+                .flat_map(|y| (view.left..=view.right).map(move |x| (x, y))),
+        ) {
+            *dst = material_id(x, y, self.sample(x, y)?);
+        }
+        Some(count)
+    }
+
 
     /// Body for the host's atomic save transaction, not an authentication format.
     pub fn snapshot(&self) -> Vec<u8> {
