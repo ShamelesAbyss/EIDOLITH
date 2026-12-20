@@ -17,3 +17,4 @@ pub mod velocity;
 #[cfg(feature = "vesperwake-adapter")]
 pub mod vesper_world;
 pub mod visibility;
+pub mod worldforge;
