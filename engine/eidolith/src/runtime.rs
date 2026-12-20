@@ -1,0 +1,643 @@
+//! Unified EIDOLITH Engine Runtime — cohesive, reusable orchestrator integrating
+//! VELOCITY, KINETIC, STRATA, RESONANCE, AEGIS, and SENTINEL.
+//!
+//! Ownership contract (eliminates simulation/audio mutable aliasing):
+//!   - `EidolithRuntime` is owned exclusively by the simulation/main thread.
+//!   - `EidolithAudioStream` is extracted ONCE via `take_audio_stream()` and owned
+//!     exclusively by the real-time audio callback thread.
+//!   - Communication between them flows solely through `Arc<AudioChannel<128>>`
+//!     (out-of-band atomic control registers + wait-free SPSC voice ring).
+//!
+//! The optional compatibility adapter is kept in a separate module.
+
+use crate::aegis::{
+    AegisEngine, EnforcementState, InvariantBounds, ProtectedU64, ResponsePolicy,
+    SaveIntegritySeal, SaveSealStatus, SimulationInvariantChecker,
+};
+use crate::kinetic::{
+    step_body, KinematicBody, MoveIntent, PhysicsParams, SolidTileQuery, WorldTileCoord,
+};
+use crate::resonance::{AudioChannel, AudioCommand, AudioFocusState, AudioMixer, BiomeId, SoundId};
+use crate::sentinel::{
+    FrameSample, LifecycleState, SentinelSummary, SentinelTelemetry, WorkloadKind,
+};
+use crate::strata::{StrataWorld, VerticalStratum, WorldSizePreset};
+use crate::velocity::{FrameArena, PacingDecision, RefreshGovernor, ThermalState};
+#[cfg(feature = "vesperwake-adapter")]
+use crate::vesper_world::VesperWorld;
+#[cfg(feature = "vesperwake-adapter")]
+mod vesperwake_adapter;
+use std::sync::Arc;
+use std::time::Instant;
+
+/// Engine configuration passed once at runtime initialization.
+#[derive(Debug, Clone)]
+pub struct EngineConfig {
+    pub seed: u64,
+    pub world_preset: WorldSizePreset,
+    pub max_resident_chunks: usize,
+    pub display_hz: u32,
+    pub sim_tick_hz: u32,
+    pub frame_arena_bytes: usize,
+    pub sample_rate_hz: f32,
+    pub aegis_policy: ResponsePolicy,
+    pub workload: WorkloadKind,
+}
+
+impl Default for EngineConfig {
+    fn default() -> Self {
+        Self {
+            seed: 1,
+            world_preset: WorldSizePreset::Medium,
+            max_resident_chunks: 64,
+            display_hz: 120,
+            sim_tick_hz: 60,
+            frame_arena_bytes: 64 * 1024,
+            sample_rate_hz: 48_000.0,
+            aegis_policy: ResponsePolicy::ObserveOnly,
+            workload: WorkloadKind::PlayableEngineValidation,
+        }
+    }
+}
+
+/// Per-frame host input delivered by NEXUS (or any host platform adapter).
+#[derive(Debug, Clone, Copy)]
+pub struct RuntimeFrameInput {
+    pub timestamp_us: u64,
+    pub display_hz: u32,
+    pub thermal_state: ThermalState,
+    pub move_intent: MoveIntent,
+    pub audio_focus: AudioFocusState,
+    pub gpu_duration_us: Option<u64>,
+    pub fold_transition: bool,
+}
+
+/// Per-frame runtime output consumed by the renderer/host.
+#[derive(Debug, Clone, Copy)]
+pub struct RuntimeFrameOutput {
+    pub pacing: PacingDecision,
+    pub sim_ticks_run: u32,
+    pub cpu_duration_us: u64,
+    pub aegis_overhead_ns: u64,
+    pub enforcement: EnforcementState,
+    pub stratum: VerticalStratum,
+    pub resident_chunks: usize,
+    pub frame_arena_high_water_bytes: usize,
+    pub player_anchor: WorldTileCoord,
+}
+
+struct StrataSolidQuery<'a> {
+    world: &'a StrataWorld,
+}
+
+impl<'a> SolidTileQuery for StrataSolidQuery<'a> {
+    fn is_solid(&self, coord: WorldTileCoord) -> bool {
+        if let Some(mat) = self.world.get_edit(coord.x, coord.y) {
+            return mat != 0;
+        }
+        coord.y >= self.world.surface_height(coord.x)
+    }
+}
+
+/// Exclusive real-time audio-thread consumer extracted once from `EidolithRuntime`.
+/// Safe to send to and own on the AAudio/Oboe callback thread independently of `EidolithRuntime`.
+pub struct EidolithAudioStream {
+    channel: Arc<AudioChannel<128>>,
+    mixer: AudioMixer,
+}
+
+impl EidolithAudioStream {
+    /// Zero-allocation, non-blocking real-time stereo render callback.
+    pub fn render_interleaved_stereo(&mut self, out: &mut [f32]) {
+        self.mixer.render_from_channel(&self.channel, out);
+    }
+
+    pub fn is_shut_down(&self) -> bool {
+        self.mixer.is_shut_down() || self.channel.is_shutdown_requested()
+    }
+}
+
+/// Cohesive, reusable EIDOLITH engine runtime instance (simulation/main thread owner).
+pub struct EidolithRuntime {
+    governor: RefreshGovernor,
+    arena: FrameArena,
+    world: StrataWorld,
+    player: KinematicBody,
+    physics: PhysicsParams,
+    audio_channel: Arc<AudioChannel<128>>,
+    audio_stream_pending: Option<EidolithAudioStream>,
+    aegis: AegisEngine,
+    invariants: SimulationInvariantChecker,
+    protected_stats: [ProtectedU64; 4],
+    sentinel: SentinelTelemetry,
+    save_seal: SaveIntegritySeal,
+    voice_seq: u32,
+    tile_edits_applied: u64,
+    last_edit_event_id: u64,
+    world_session_id: u64,
+    qa_force_reject_edits: bool,
+    #[cfg(feature = "vesperwake-adapter")]
+    vesper_authoritative: bool,
+    #[cfg(feature = "vesperwake-adapter")]
+    vesper: VesperWorld,
+    audio_events_sent: u64,
+    /// Optional GPU pass duration fed back from the previous completed fence slot.
+    last_gpu_us: Option<u64>,
+    lifecycle_state: LifecycleState,
+    last_timestamp_us: Option<u64>,
+    initialized: bool,
+}
+
+impl EidolithRuntime {
+    pub fn new(config: EngineConfig) -> Result<Self, &'static str> {
+        let arena = FrameArena::with_capacity(config.frame_arena_bytes)
+            .map_err(|_| "failed to allocate frame arena")?;
+        let mut world = StrataWorld::new(
+            config.seed,
+            config.world_preset,
+            config.max_resident_chunks,
+        );
+        let spawn_y = world.surface_height(0) - 2;
+        world.ensure_chunk_loaded(0, spawn_y.div_euclid(32));
+        let player = KinematicBody::new(WorldTileCoord::new(0, spawn_y), 0.4, 0.9);
+        let protected_stats = [
+            ProtectedU64::new(100, config.seed ^ 0x11), // health
+            ProtectedU64::new(0, config.seed ^ 0x22),   // score / currency
+            ProtectedU64::new(1, config.seed ^ 0x33),   // tier
+            ProtectedU64::new(0, config.seed ^ 0x44),   // edits counter
+        ];
+        let mut key = [0u8; 32];
+        for (i, b) in key.iter_mut().enumerate() {
+            *b = ((config.seed >> ((i % 8) * 8)) as u8).wrapping_add(i as u8);
+        }
+        let audio_channel = Arc::new(AudioChannel::new());
+        audio_channel.set_listener(0.0, spawn_y as f32, 24.0);
+        let audio_stream_pending = Some(EidolithAudioStream {
+            channel: Arc::clone(&audio_channel),
+            mixer: AudioMixer::new(config.sample_rate_hz),
+        });
+        Ok(Self {
+            governor: RefreshGovernor::new(config.display_hz, config.sim_tick_hz),
+            arena,
+            world,
+            player,
+            physics: PhysicsParams::default(),
+            audio_channel,
+            audio_stream_pending,
+            aegis: AegisEngine::new(config.seed, config.sim_tick_hz, config.aegis_policy),
+            invariants: SimulationInvariantChecker::new(InvariantBounds::default()),
+            protected_stats,
+            sentinel: SentinelTelemetry::with_default_capacity(config.workload),
+            save_seal: SaveIntegritySeal::new(key),
+            voice_seq: 1,
+            tile_edits_applied: 0,
+            last_edit_event_id: 0,
+            world_session_id: 1,
+            qa_force_reject_edits: false,
+            #[cfg(feature = "vesperwake-adapter")]
+            vesper_authoritative: false,
+            #[cfg(feature = "vesperwake-adapter")]
+            vesper: VesperWorld::begin(config.seed as i64, 1),
+            audio_events_sent: 0,
+            last_gpu_us: None,
+            lifecycle_state: LifecycleState::ActivePlay,
+            last_timestamp_us: None,
+            initialized: true,
+        })
+    }
+
+    /// Hand off exclusive ownership of the audio consumer stream to the audio thread.
+    /// Returns `Some` at most once; subsequent calls return `None`.
+    pub fn take_audio_stream(&mut self) -> Option<EidolithAudioStream> {
+        self.audio_stream_pending.take()
+    }
+
+    pub fn is_initialized(&self) -> bool {
+        self.initialized
+    }
+
+    pub fn world(&self) -> &StrataWorld {
+        &self.world
+    }
+
+    pub fn world_mut(&mut self) -> &mut StrataWorld {
+        &mut self.world
+    }
+
+    pub fn player(&self) -> &KinematicBody {
+        &self.player
+    }
+
+    pub fn set_audio_paused(&self, paused: bool) {
+        self.audio_channel.set_paused(paused);
+    }
+
+    pub fn set_audio_volumes(&self, master: u8, music: u8, ambience: u8, sfx: u8, muted: bool) {
+        self.audio_channel.set_volumes(master, music, ambience, sfx, muted);
+    }
+
+    pub fn set_music_state(&self, track_id: u8, target_gain_pct: u8) {
+        self.audio_channel
+            .set_music_state(track_id, (target_gain_pct.min(100) as f32) / 100.0);
+    }
+
+    pub fn set_ambience_state(&self, biome_id: u8, rain_pct: u8, underground: bool, target_gain_pct: u8) {
+        let biome = match biome_id {
+            1 => BiomeId::Lanternfen,
+            2 => BiomeId::Cavern,
+            3 => BiomeId::Underworld,
+            _ => BiomeId::Surface,
+        };
+        self.audio_channel
+            .set_biome_ambience(biome, (target_gain_pct.min(100) as f32) / 100.0);
+        self.audio_channel.set_rain_and_depth(rain_pct, underground);
+    }
+
+    pub fn audio_event_counters(&self) -> (u64, u64, u64) {
+        self.audio_channel.event_counters()
+    }
+
+    pub fn stop_all_audio(&self) {
+        self.audio_channel.stop_all();
+    }
+
+    pub fn enqueue_audio(&self, cmd: AudioCommand) -> bool {
+        self.audio_channel.try_push_voice(cmd)
+    }
+
+    pub fn tile_edits_applied(&self) -> u64 {
+        self.tile_edits_applied
+    }
+
+    pub fn audio_events_sent(&self) -> u64 {
+        self.audio_events_sent
+    }
+
+    /// Synchronize authoritative world/hero/inventory state into STRATA, KINETIC, and AEGIS.
+    pub fn sync_world_state(
+        &mut self,
+        seed: u64,
+        player_x: i64,
+        player_y: i64,
+        hp: u64,
+        inv_count: u64,
+    ) {
+        if self.world.seed() != seed {
+            let preset = self.world.preset();
+            self.world = StrataWorld::new(seed, preset, 32);
+        }
+        self.player.anchor = WorldTileCoord::new(player_x, player_y);
+        self.audio_channel
+            .set_listener(player_x as f32, player_y as f32, 24.0);
+        self.world
+            .ensure_chunk_loaded(player_x.div_euclid(32), player_y.div_euclid(32));
+        let _ = self.protected_stats[0].set(hp);
+        let _ = self.protected_stats[1].set(inv_count);
+    }
+
+    /// Advance the authoritative world session (invalidates stale edit requests from prior worlds).
+    pub fn begin_world_session(&mut self, seed: u64) -> u64 {
+        let preset = self.world.preset();
+        self.world = StrataWorld::new(seed, preset, 32);
+        self.last_edit_event_id = 0;
+        self.world_session_id = self.world_session_id.saturating_add(1).max(1);
+        self.world_session_id
+    }
+
+    pub fn world_session_id(&self) -> u64 {
+        self.world_session_id
+    }
+
+    /// QA negative-control hook: when true, every tile-edit authorization is refused.
+    pub fn set_qa_force_reject_edits(&mut self, reject: bool) {
+        self.qa_force_reject_edits = reject;
+        #[cfg(feature = "vesperwake-adapter")]
+        {
+            self.vesper.qa_force_reject_edits = reject;
+        }
+    }
+
+    /// Authoritative pre-commit gate verifying session, monotonic event_id, QA reject flag,
+    /// and AEGIS reach invariant before committing in STRATA and emitting a single audio cue.
+    #[allow(clippy::too_many_arguments)]
+    pub fn authorize_tile_edit(
+        &mut self,
+        session_id: u64,
+        event_id: u64,
+        tile_x: i64,
+        tile_y: i64,
+        new_material: u16,
+        player_x: f32,
+        player_y: f32,
+    ) -> Result<u64, &'static str> {
+        if self.qa_force_reject_edits {
+            return Err("rejected by native QA negative control");
+        }
+        if session_id == 0 || session_id != self.world_session_id {
+            return Err("stale world session");
+        }
+        self.apply_tile_edit_with_event_id(event_id, tile_x, tile_y, new_material, player_x, player_y)
+    }
+
+    /// Authoritative deterministic 4-substep kinematic tick (matching Vesperwake physics constants)
+    /// executed inside Rust/KINETIC against the local 5x5 solid bitmask centered at `(floor(x), floor(y))`.
+    /// Bit layout: `bit = (dy + 2) * 5 + (dx + 2)` for `dx, dy in -2..=2`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn step_authoritative_body(
+        &mut self,
+        x: f64,
+        y: f64,
+        vy: f64,
+        jump_held: bool,
+        move_axis: f64,
+        jump_pressed: bool,
+        solid_mask_5x5: u32,
+    ) -> (f64, f64, f64, bool, bool) {
+        let base_x = x.floor() as i64;
+        let base_y = y.floor() as i64;
+        let blocked = |px: f64, py: f64| -> bool {
+            let y0 = (py - 0.72).floor() as i64;
+            let y1 = (py + 0.719_999).floor() as i64;
+            let x0 = (px - 0.28).floor() as i64;
+            let x1 = (px + 0.279_999).floor() as i64;
+            for ty in y0..=y1 {
+                for tx in x0..=x1 {
+                    let dx = tx - base_x;
+                    let dy = ty - base_y;
+                    if (-2..=2).contains(&dx) && (-2..=2).contains(&dy) {
+                        let bit = ((dy + 2) * 5 + (dx + 2)) as u32;
+                        if (solid_mask_5x5 & (1u32 << bit)) != 0 {
+                            return true;
+                        }
+                    }
+                }
+            }
+            false
+        };
+
+        let axis = if move_axis.is_finite() {
+            move_axis.clamp(-1.0, 1.0)
+        } else {
+            0.0
+        };
+        let mut px = x;
+        let mut py = y;
+        let next_x = px + axis * 0.11;
+        if !blocked(next_x, py) {
+            px = next_x;
+        }
+        let mut vel_y = vy;
+        if jump_pressed && !jump_held && blocked(px, py + 0.04) {
+            vel_y = -0.30;
+        }
+        vel_y = (vel_y + 0.018).min(0.42);
+        let mut grounded = false;
+        for _ in 0..4 {
+            let step = vel_y / 4.0;
+            if !blocked(px, py + step) {
+                py += step;
+            } else {
+                if step > 0.0 {
+                    grounded = true;
+                }
+                vel_y = 0.0;
+            }
+        }
+        self.player.anchor = WorldTileCoord::new(px.floor() as i64, py.floor() as i64);
+        (px, py, vel_y, jump_pressed, grounded)
+    }
+
+    /// Atomic tile-edit transaction with monotonic `event_id` deduplication.
+    /// Rejects stale/replayed event IDs (`event_id <= last_edit_event_id` when `last_edit_event_id > 0`)
+    /// and out-of-reach edits without mutating terrain, counters, or queuing audio.
+    pub fn apply_tile_edit_with_event_id(
+        &mut self,
+        event_id: u64,
+        tile_x: i64,
+        tile_y: i64,
+        new_material: u16,
+        player_x: f32,
+        player_y: f32,
+    ) -> Result<u64, &'static str> {
+        if event_id == 0 || (self.last_edit_event_id > 0 && event_id <= self.last_edit_event_id) {
+            return Err("stale or replayed edit event_id");
+        }
+        let rev = self.apply_tile_edit(tile_x, tile_y, new_material, player_x, player_y)?;
+        self.last_edit_event_id = event_id;
+        Ok(rev)
+    }
+
+    pub fn last_edit_event_id(&self) -> u64 {
+        self.last_edit_event_id
+    }
+
+    /// Validate mining/placement reach via AEGIS, commit sparse edit in STRATA,
+    /// increment protected edit counter, and dispatch real RESONANCE gameplay audio.
+    pub fn apply_tile_edit(
+        &mut self,
+        tile_x: i64,
+        tile_y: i64,
+        new_material: u16,
+        player_x: f32,
+        player_y: f32,
+    ) -> Result<u64, &'static str> {
+        let tx = tile_x.clamp(i32::MIN as i64, i32::MAX as i64) as i32;
+        let ty = tile_y.clamp(i32::MIN as i64, i32::MAX as i64) as i32;
+        if !self.invariants.check_mining_reach(player_x, player_y, tx, ty) {
+            return Err("tile edit out of reach");
+        }
+        let rev = self.world.set_edit(tile_x, tile_y, new_material);
+        self.tile_edits_applied = self.tile_edits_applied.saturating_add(1);
+        let prev = self.protected_stats[3].get().unwrap_or(0);
+        let _ = self.protected_stats[3].set(prev.saturating_add(1));
+
+        let sound = if new_material == 0 {
+            SoundId::MiningImpact
+        } else {
+            SoundId::Landing
+        };
+        let dx = (tile_x as f32) - player_x;
+        let dy = (tile_y as f32) - player_y;
+        self.play_gameplay_sound(sound, 6, 0.85, dx, dy);
+        Ok(rev)
+    }
+
+    /// Queue a real gameplay sound event into RESONANCE (non-blocking, wait-free SPSC).
+    pub fn play_gameplay_sound(
+        &mut self,
+        sound: SoundId,
+        priority: u8,
+        gain: f32,
+        dx: f32,
+        dy: f32,
+    ) -> bool {
+        let tag = self.voice_seq;
+        self.voice_seq = self.voice_seq.wrapping_add(1).max(1);
+        let ok = self.audio_channel.try_push_voice(AudioCommand::PlayVoice {
+            voice_tag: tag,
+            sound,
+            priority,
+            gain,
+            world_x: self.player.anchor.x as f32 + dx,
+            world_y: self.player.anchor.y as f32 + dy,
+            seed: tag.wrapping_mul(2_654_435_761),
+        });
+        if ok {
+            self.audio_events_sent = self.audio_events_sent.saturating_add(1);
+        }
+        ok
+    }
+
+    /// Seal arbitrary serialized save bytes with AEGIS HMAC-SHA256.
+    pub fn seal_save_bytes(&self, payload: &[u8]) -> [u8; 32] {
+        self.save_seal.seal(payload)
+    }
+
+    /// Verify serialized save bytes against an AEGIS HMAC-SHA256 tag.
+    pub fn verify_save_bytes(&self, payload: &[u8], tag: &[u8; 32]) -> SaveSealStatus {
+        self.save_seal.verify(payload, tag)
+    }
+
+    pub fn set_lifecycle_state(&mut self, state: LifecycleState) {
+        self.lifecycle_state = state;
+    }
+
+    pub fn set_last_gpu_duration_us(&mut self, gpu_us: Option<u64>) {
+        self.last_gpu_us = gpu_us;
+    }
+
+    /// Execute one unified frame across VELOCITY, KINETIC, STRATA, RESONANCE, AEGIS, and SENTINEL.
+    pub fn step_frame(&mut self, input: RuntimeFrameInput) -> RuntimeFrameOutput {
+        let start = Instant::now();
+        self.arena.reset();
+        self.governor.set_display_hz(input.display_hz);
+        self.governor.set_thermal_state(input.thermal_state);
+        self.sentinel.record_thermal(input.thermal_state);
+        if input.fold_transition {
+            self.sentinel.record_fold_transition();
+        }
+        // Out-of-band atomic control update (guaranteed even if transient voice ring is full).
+        self.audio_channel.set_focus(input.audio_focus);
+
+        // 1. VELOCITY frame pacing & fixed simulation budget.
+        let prev_cpu_est = self.governor.ewma_frame_us().round().max(1.0) as u64;
+        let pacing = self.governor.step(input.timestamp_us, prev_cpu_est);
+
+        // 2. KINETIC fixed-step simulation + STRATA chunk streaming.
+        // If the optional game adapter owns the live player, do not step it twice.
+        #[cfg(feature = "vesperwake-adapter")]
+        let adapter_owns_player = self.vesper_authoritative;
+        #[cfg(not(feature = "vesperwake-adapter"))]
+        let adapter_owns_player = false;
+        if !adapter_owns_player {
+            let dt = (pacing.sim_step_us as f64 / 1_000_000.0) as f32;
+            for _ in 0..pacing.sim_ticks {
+                let query = StrataSolidQuery { world: &self.world };
+                let _ev = step_body(&mut self.player, input.move_intent, &self.physics, dt, &query);
+            }
+        }
+        let cx = self.player.anchor.x.div_euclid(32);
+        let cy = self.player.anchor.y.div_euclid(32);
+        self.world.ensure_chunk_loaded(cx, cy);
+        #[cfg(feature = "vesperwake-adapter")]
+        let player_y = if adapter_owns_player {
+            self.vesper.y as i64
+        } else {
+            self.player.anchor.y
+        };
+        #[cfg(not(feature = "vesperwake-adapter"))]
+        let player_y = self.player.anchor.y;
+        let stratum = self.world.classify_stratum(player_y);
+        if !adapter_owns_player {
+            let biome = match stratum {
+                VerticalStratum::AstralFrontier
+                | VerticalStratum::EmpyreanReach
+                | VerticalStratum::Surface => BiomeId::Surface,
+                VerticalStratum::Rootlands => BiomeId::Lanternfen,
+                VerticalStratum::HollowDeeps
+                | VerticalStratum::BuriedAges
+                | VerticalStratum::AbyssalCrust => BiomeId::Cavern,
+                VerticalStratum::Infernum => BiomeId::Underworld,
+            };
+            self.audio_channel.set_biome_ambience(biome, 0.4);
+            self.audio_channel.set_listener(
+                self.player.anchor.x as f32 + self.player.local_x,
+                self.player.anchor.y as f32 + self.player.local_y,
+                24.0,
+            );
+        }
+
+        // 3. AEGIS bounded runtime integrity tick.
+        let aegis_ns = self.aegis.tick_async_budget(
+            input.timestamp_us,
+            pacing.sim_ticks,
+            &mut self.protected_stats,
+        );
+
+        let cpu_us = start.elapsed().as_micros() as u64;
+        let frame_interval_us = self
+            .last_timestamp_us
+            .and_then(|prev| input.timestamp_us.checked_sub(prev))
+            .filter(|&dt| dt > 0 && dt <= 1_000_000);
+        self.last_timestamp_us = Some(input.timestamp_us);
+        let gpu_us = input.gpu_duration_us.or(self.last_gpu_us.take());
+        let total_us = gpu_us.map_or(cpu_us, |g| cpu_us.saturating_add(g));
+        let resident_chunks = self.world.resident_chunk_count();
+        let arena_hw = self.arena.high_water_bytes();
+
+        // 4. SENTINEL ring-buffer telemetry.
+        self.sentinel.record(FrameSample {
+            total_us,
+            cpu_us,
+            frame_interval_us,
+            gpu_us,
+            aegis_ns: Some(aegis_ns),
+            arena_high_water_bytes: arena_hw,
+            resident_chunks: resident_chunks as u32,
+            lifecycle_state: self.lifecycle_state,
+        });
+
+        RuntimeFrameOutput {
+            pacing,
+            sim_ticks_run: pacing.sim_ticks,
+            cpu_duration_us: cpu_us,
+            aegis_overhead_ns: aegis_ns,
+            enforcement: self.aegis.enforcement(),
+            stratum,
+            resident_chunks,
+            frame_arena_high_water_bytes: arena_hw,
+            player_anchor: self.player.anchor,
+        }
+    }
+
+    /// Export sparse world snapshot sealed with AEGIS HMAC-SHA256.
+    pub fn export_sealed_world_snapshot(&self) -> (Vec<u8>, [u8; 32]) {
+        let data = self.world.export_sparse_snapshot();
+        let tag = self.save_seal.seal(&data);
+        (data, tag)
+    }
+
+    pub fn verify_world_snapshot(&self, data: &[u8], tag: &[u8; 32]) -> SaveSealStatus {
+        self.save_seal.verify(data, tag)
+    }
+
+    pub fn sentinel_summary(&mut self) -> SentinelSummary {
+        self.sentinel.summarize()
+    }
+
+    pub fn export_sentinel_json(&mut self) -> String {
+        self.sentinel.export_json()
+    }
+
+    /// Request permanent audio shutdown and mark runtime uninitialized.
+    pub fn shutdown(&mut self) {
+        self.audio_channel.request_shutdown();
+        self.initialized = false;
+    }
+}
+
+impl Drop for EidolithRuntime {
+    fn drop(&mut self) {
+        self.audio_channel.request_shutdown();
+    }
+}
