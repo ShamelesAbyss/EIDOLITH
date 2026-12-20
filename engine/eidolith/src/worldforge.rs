@@ -1,0 +1,162 @@
+//! Versioned, opt-in procedural worlds. No VSPR, JNI, renderer or disk dependencies.
+//! The host allocates a durable world ID independent of the seed and owns atomic I/O.
+use crate::chunk::Viewport;
+use crate::genesis::{self, stream::Stream, Cell, Habitat, Matter, Size};
+
+pub const GENERATOR_VERSION: u16 = 1;
+const MAGIC: &[u8; 4] = b"EWFG";
+const HEADER: usize = 4 + 2 + 16 + 8 + 1;
+pub const MAX_EDITS: usize = 262_144;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct WorldKey {
+    pub id: [u8; 16],
+    pub seed: i64,
+    pub size: Size,
+}
+
+impl WorldKey {
+    pub fn choose(id: [u8; 16], size: Size, custom: Option<i64>, entropy: impl FnOnce() -> i64) -> Self {
+        Self { id, size, seed: custom.unwrap_or_else(entropy) }
+    }
+
+    fn base(self) -> genesis::World {
+        genesis::World { size: self.size, seed: self.seed }
+    }
+
+    fn header(self) -> [u8; HEADER] {
+        let mut bytes = [0; HEADER];
+        bytes[..4].copy_from_slice(MAGIC);
+        bytes[4..6].copy_from_slice(&GENERATOR_VERSION.to_le_bytes());
+        bytes[6..22].copy_from_slice(&self.id);
+        bytes[22..30].copy_from_slice(&self.seed.to_le_bytes());
+        bytes[30] = self.size as u8;
+        bytes
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Deposit {
+    RootAmber,
+    PrismQuartz,
+    BasaltIron,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Growth {
+    ReedColony,
+    FrostPine,
+    GlowShelf,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Sample {
+    pub cell: Cell,
+    /// Never an atlas index. Host defines art, drops, sounds, and crafting.
+    pub deposit: Option<Deposit>,
+    pub growth: Option<Growth>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SaveError {
+    ForeignFormat,
+    UnsupportedGenerator,
+    WrongWorld,
+    InvalidBody,
+}
+
+pub struct WorldSession {
+    key: WorldKey,
+    stream: Stream,
+}
+
+impl WorldSession {
+    pub fn new(key: WorldKey, resident_cap: usize, edit_cap: usize) -> Option<Self> {
+        if key.id == [0; 16] || edit_cap > MAX_EDITS {
+            return None;
+        }
+        Some(Self { key, stream: Stream::new(key.base(), resident_cap, edit_cap)? })
+    }
+
+    pub fn key(&self) -> WorldKey {
+        self.key
+    }
+
+    pub fn surface(&self, x: i32) -> Option<i32> {
+        self.key.base().surface(x)
+    }
+
+    pub fn advance(&mut self, view: Viewport, chunk_budget: usize) -> Option<bool> {
+        self.stream.advance(view, chunk_budget)
+    }
+
+    pub fn resident_chunks(&self) -> usize {
+        self.stream.resident()
+    }
+
+    pub fn sample(&self, x: i32, y: i32) -> Option<Sample> {
+        let cell = self.stream.get(x, y)?;
+        let base = self.key.base();
+        let depth = y - base.surface(x)?;
+        // Shared continuous lattice; descriptor placement is independent of camera,
+        // chunk order, edit order, and region load timing.
+        let province = base.field(x, y, 224, 112, 200);
+        let deposit = if cell.matter == Matter::Stone && depth >= 10 && province >= 80 {
+            match cell.habitat {
+                Habitat::Rootlands | Habitat::Sporewood
+                    if base.field(x, y, 18, 10, 201) > 184 => Some(Deposit::RootAmber),
+                Habitat::CrystalVault
+                    if base.field(x, y, 27, 17, 202) > 166 => Some(Deposit::PrismQuartz),
+                Habitat::BuriedAges | Habitat::AbyssalCrust
+                    if base.field(x, y, 41, 12, 203) > 194 => Some(Deposit::BasaltIron),
+                _ => None,
+            }
+        } else { None };
+        let growth = {
+            match (cell.habitat, cell.matter, depth) {
+                (Habitat::Lanternfen, Matter::Soil, 0) if base.field(x, y, 14, 7, 211) > 153 => Some(Growth::ReedColony),
+                (Habitat::Rimepeak, Matter::Ice, 0) | (Habitat::Cloudpine, Matter::Soil, 0) if base.field(x, y, 29, 5, 212) > 174 => Some(Growth::FrostPine),
+                (Habitat::Sporewood, Matter::Stone, _) if y > 0
+                    && base.field(x, y, 13, 7, 213) > 172
+                    && self.stream.resolved_matter(x, y - 1)
+                        .is_some_and(|above| above == Matter::Air) => Some(Growth::GlowShelf),
+                _ => None,
+            }
+        };
+        Some(Sample { cell, deposit, growth })
+    }
+
+    /// Call after the game validates reach, inventory, and permissions.
+    pub fn edit(&mut self, x: i32, y: i32, value: Matter) -> Option<()> {
+        self.stream.edit(x, y, value)
+    }
+
+    /// Body for the host's atomic save transaction, not an authentication format.
+    pub fn snapshot(&self) -> Vec<u8> {
+        let body = self.stream.snapshot();
+        let mut bytes = Vec::with_capacity(HEADER + body.len());
+        bytes.extend(self.key.header());
+        bytes.extend(body);
+        bytes
+    }
+
+    /// Requires the expected ID, seed and size from the host's world catalog.
+    /// Old saves must continue through the host's existing reader.
+    pub fn reopen(key: WorldKey, resident_cap: usize, edit_cap: usize, bytes: &[u8]) -> Result<Self, SaveError> {
+        if bytes.get(..4) != Some(MAGIC) {
+            return Err(SaveError::ForeignFormat);
+        }
+        if bytes.get(4..6) != Some(&GENERATOR_VERSION.to_le_bytes()) {
+            return Err(SaveError::UnsupportedGenerator);
+        }
+        if bytes.get(..HEADER) != Some(&key.header()) {
+            return Err(SaveError::WrongWorld);
+        }
+        if key.id == [0; 16] || edit_cap > MAX_EDITS {
+            return Err(SaveError::InvalidBody);
+        }
+        let stream = Stream::restore(key.base(), resident_cap, edit_cap, &bytes[HEADER..])
+            .ok_or(SaveError::InvalidBody)?;
+        Ok(Self { key, stream })
+    }
+}

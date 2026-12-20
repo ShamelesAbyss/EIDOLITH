@@ -89,6 +89,10 @@ impl Stream {
         let (cx, cy, i) = address(x, y);
         Some(self.resident.get(&(cx, cy))?[i as usize])
     }
+    pub(crate) fn resolved_matter(&self, x: i32, y: i32) -> Option<Matter> {
+        let base = self.world.cell(x, y)?.matter;
+        Some(self.changes.get(&address(x, y)).copied().unwrap_or(base))
+    }
     /// Caller validates gameplay permissions. Never mutate immutable basement.
     pub fn edit(&mut self, x: i32, y: i32, value: Matter) -> Option<()> {
         let natural = self.world.cell(x, y)?.matter;
