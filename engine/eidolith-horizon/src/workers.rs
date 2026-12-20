@@ -72,6 +72,7 @@ struct SharedQueue {
     max_queue: usize,
     running: u64,
     canceled_in_queue: u64,
+    dropped_keys: Vec<(u64, i32, i32)>,
 }
 
 /// Bounded worker pool supporting deterministic inline mode (`worker_count = 0`)
@@ -106,6 +107,7 @@ impl WorkerPool {
                 max_queue,
                 running: 0,
                 canceled_in_queue: 0,
+                dropped_keys: Vec::new(),
             }),
             Condvar::new(),
         ));
@@ -185,7 +187,10 @@ impl WorkerPool {
         let cancel_flag = Arc::new(AtomicBool::new(false));
         if self.worker_count == 0 {
             let res = run_job(receipt, &cancel_flag);
-            let _ = self.inline_tx.try_send(res);
+            if self.inline_tx.try_send(res).is_err() {
+                self.ledger.discarded = self.ledger.discarded.saturating_add(1);
+                return Ok(false);
+            }
             self.active.insert(key, (receipt, cancel_flag));
             self.ledger.queued = self.ledger.queued.saturating_add(1);
             return Ok(true);
@@ -222,33 +227,35 @@ impl WorkerPool {
         if !dropped.is_empty() {
             let (lock, _) = &*self.shared;
             let mut q = lock.lock().unwrap();
-            let before = q.items.len();
+            let mut removed_keys = Vec::new();
             q.items.retain(|j| {
                 if j.receipt.session_gen != valid_session_gen || j.receipt.epoch < min_epoch {
                     j.cancel_flag.store(true, Ordering::Release);
+                    removed_keys.push((j.receipt.session_gen, j.receipt.chunk.x, j.receipt.chunk.y));
                     false
                 } else {
                     true
                 }
             });
-            let removed = (before - q.items.len()) as u64;
+            let removed = removed_keys.len() as u64;
             q.canceled_in_queue = q.canceled_in_queue.saturating_add(removed);
             self.ledger.canceled = self.ledger.canceled.saturating_add(removed);
-            for k in dropped {
-                // Only remove from active map if it was removed from queue (workers settle running ones).
-                let still_running = !q
-                    .items
-                    .iter()
-                    .any(|j| j.receipt.session_gen == k.0 && j.receipt.chunk.x == k.1 && j.receipt.chunk.y == k.2);
-                if still_running {
-                    // Leave for completion drain unless inline; worker sends cancelled result.
-                }
+            for k in removed_keys {
+                self.active.remove(&k);
             }
+            // In-flight workers will finish, send their cancelled result, and drain_ready removes them.
         }
     }
 
     /// Drain all currently ready completions without blocking.
     pub fn drain_ready(&mut self, limit: usize) -> Vec<PreparedResult> {
+        {
+            let mut q = self.shared.0.lock().unwrap();
+            for k in q.dropped_keys.drain(..) {
+                self.active.remove(&k);
+                self.ledger.discarded = self.ledger.discarded.saturating_add(1);
+            }
+        }
         let mut out = Vec::new();
         for _ in 0..limit {
             match self.result_rx.try_recv() {
@@ -379,9 +386,17 @@ fn worker_loop(
             q.running = q.running.saturating_sub(1);
             return;
         }
-        let _ = tx.try_send(result);
+        let dropped_key = (
+            result.receipt.session_gen,
+            result.receipt.chunk.x,
+            result.receipt.chunk.y,
+        );
+        let send_failed = tx.try_send(result).is_err();
         {
             let mut q = shared.0.lock().unwrap();
+            if send_failed {
+                q.dropped_keys.push(dropped_key);
+            }
             q.running = q.running.saturating_sub(1);
         }
     }

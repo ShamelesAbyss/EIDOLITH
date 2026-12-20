@@ -430,7 +430,13 @@ impl HorizonRuntime {
             if let Ok(Some(page)) = self.load_or_get_edit_page(region) {
                 page.apply_to_chunk(region, res.receipt.chunk, &mut cells);
             }
-            self.admit_chunk(res.receipt.chunk, cells)?;
+            let is_visible = self.last_view.is_some_and(|v| {
+                let min_c = Chunk::from_world(v.left, v.top);
+                let max_c = Chunk::from_world(v.right, v.bottom);
+                let c = res.receipt.chunk;
+                c.x >= min_c.x && c.x <= max_c.x && c.y >= min_c.y && c.y <= max_c.y
+            });
+            self.admit_chunk(res.receipt.chunk, cells, is_visible)?;
             self.workers.ledger.admitted = self.workers.ledger.admitted.saturating_add(1);
             admitted += 1;
         }
@@ -887,11 +893,33 @@ impl HorizonRuntime {
         }
     }
 
-    fn admit_chunk(&mut self, chunk: Chunk, cells: Box<[Cell; AREA]>) -> Result<()> {
+    fn admit_chunk(&mut self, chunk: Chunk, cells: Box<[Cell; AREA]>, protect_visible: bool) -> Result<()> {
         let cell_bytes = std::mem::size_of::<[Cell; AREA]>();
+        let last_view = self.last_view;
         while self.chunks.len() >= self.config.budget.max_resident_chunks {
-            if self.chunks.evict_one(|_, _| true).is_some() {
+            let evicted = if !protect_visible {
+                self.chunks.evict_one(|(cx, cy), _| {
+                    !last_view.is_some_and(|v| {
+                        let min_c = Chunk::from_world(v.left, v.top);
+                        let max_c = Chunk::from_world(v.right, v.bottom);
+                        cx >= min_c.x && cx <= max_c.x && cy >= min_c.y && cy <= max_c.y
+                    })
+                })
+            } else {
+                self.chunks.evict_one(|(cx, cy), _| {
+                    !last_view.is_some_and(|v| {
+                        let min_c = Chunk::from_world(v.left, v.top);
+                        let max_c = Chunk::from_world(v.right, v.bottom);
+                        cx >= min_c.x && cx <= max_c.x && cy >= min_c.y && cy <= max_c.y
+                    })
+                }).or_else(|| self.chunks.evict_one(|_, _| true))
+            };
+            if evicted.is_some() {
                 self.ledger.record_sub(BudgetCategory::ResidentTerrain, cell_bytes);
+            } else if !protect_visible {
+                // Speculative prefetch never evicts visible chunks — discard harmlessly.
+                self.workers.ledger.discarded = self.workers.ledger.discarded.saturating_add(1);
+                return Ok(());
             } else {
                 return Err(HorizonError::Backpressure(
                     "all resident chunks are pinned by active leases",
