@@ -19,17 +19,33 @@ require(ffiLib.isFile && ffiLib.length() > 0L) {
     "Missing $ffiLib; cross-compile eidolith-ffi --features horizon-v2 for $rustTarget"
 }
 
+val qaStoreFile = providers.gradleProperty("horizonStoreFile").orNull
+val qaStorePass = providers.gradleProperty("horizonStorePass").orNull
+val qaKeyAlias = providers.gradleProperty("horizonKeyAlias").orNull
+val qaKeyPass = providers.gradleProperty("horizonKeyPass").orNull
+
 android {
     namespace = "com.shamelessabyss.eidolith.horizonlab"
     compileSdk = 35
     ndkVersion = "27.2.12479018"
 
+    signingConfigs {
+        if (qaStoreFile != null && qaStorePass != null && qaKeyAlias != null && qaKeyPass != null) {
+            create("qa") {
+                storeFile = File(qaStoreFile)
+                storePassword = qaStorePass
+                keyAlias = qaKeyAlias
+                keyPassword = qaKeyPass
+            }
+        }
+    }
+
     defaultConfig {
         applicationId = "com.shamelessabyss.eidolith.horizonlab"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0-horizon-lab"
+        versionCode = 2
+        versionName = "0.2.0-worldforge-iv"
         ndk { abiFilters += abi }
         externalNativeBuild {
             cmake {
@@ -38,6 +54,14 @@ android {
                     "-DHORIZON_FFI_INCLUDE=${rootProject.file("../../engine/eidolith-ffi/include").absolutePath.replace('\\', '/')}"
                 )
             }
+        }
+    }
+
+    buildTypes {
+        getByName("release") {
+            isMinifyEnabled = false
+            isShrinkResources = false
+            signingConfig = signingConfigs.findByName("qa") ?: signingConfigs.getByName("debug")
         }
     }
 
