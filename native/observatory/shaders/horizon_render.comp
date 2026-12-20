@@ -1,0 +1,149 @@
+// SPDX-License-Identifier: Apache-2.0
+// EIDOLITH Long Horizon Observatory compute renderer (Vulkan 1.1+).
+// Renders packed [material, moisture, light, geology] cells from the streaming
+// Horizon v2 runtime into RGBA8 pixels with strata bands, exposed slope edge
+// lighting, material differentiation, boundary lines, and missing-tile hazard.
+#version 450
+layout(local_size_x = 16, local_size_y = 16) in;
+
+layout(set = 0, binding = 0, std430) readonly buffer Cells { uint cells[]; };
+layout(set = 0, binding = 1, std430) readonly buffer Overlay { uint overlay[]; };
+layout(set = 0, binding = 2, std430) writeonly buffer Pixels { uint pixels[]; };
+
+layout(push_constant) uniform Params {
+    uint width;
+    uint height;
+    int origin_x;
+    int origin_y;
+    uint flags;     // bit0=boundaries, bit1=residency, bit2=edit_diff, bit3=alt_tint
+    uint time_ms;
+    uint stride;
+    uint reserved;
+};
+
+uint pack_rgba(uvec3 rgb) {
+    uvec3 c = clamp(rgb, uvec3(0), uvec3(255));
+    return c.r | (c.g << 8u) | (c.b << 16u) | 0xff000000u;
+}
+
+int floormod(int a, int m) {
+    int r = a % m;
+    return r < 0 ? r + m : r;
+}
+
+uvec3 material_color(uint mat, uint moist, uint light, uint geo, int wx, int wy) {
+    // 255 = explicitly unavailable tile (never disguised as air or stone!)
+    if (mat == 255u) {
+        bool hatch = ((wx + wy) & 3) < 2;
+        return hatch ? uvec3(215, 48, 178) : uvec3(36, 14, 44);
+    }
+
+    // Sky / Atmosphere
+    if (mat == 0u) {
+        float t = clamp(float(wy - origin_y) / max(float(height), 1.0), 0.0, 1.0);
+        vec3 zenith = vec3(34.0, 48.0, 82.0);
+        vec3 horizon = vec3(158.0, 186.0, 214.0);
+        vec3 col = mix(zenith, horizon, pow(t, 0.78));
+        float haze = float(moist) / 255.0 * 14.0;
+        return uvec3(col + vec3(haze * 0.4, haze * 0.6, haze));
+    }
+
+    // Water with subtle deterministic wave shimmer
+    if (mat == 1u) {
+        float phase = float(wx) * 0.25 + float(time_ms) * 0.0025;
+        int crest = int((sin(phase) * 0.5 + 0.5) * 26.0);
+        return uvec3(22 + crest / 2, 108 + crest, 168 + crest);
+    }
+
+    // Lava
+    if (mat == 2u) {
+        int pulse = int((geo & 31u));
+        return uvec3(235 + min(pulse, 20), 82 + pulse * 2, 24 + pulse / 2);
+    }
+
+    // Strata band modulation driven by world coordinates & geology
+    int band = floormod(wy / 5 + int(geo / 32u), 4);
+    int band_delta = (band == 0) ? -14 : (band == 2 ? 12 : (band == 3 ? -6 : 4));
+
+    uvec3 base;
+    if (mat == 3u) {        // Soil (warm umber, moisture-responsive)
+        base = uvec3(118 + int(band_delta / 2), 82 + int(moist / 16u), 56);
+    } else if (mat == 4u) { // Stone (slate with crisp horizontal strata)
+        int v = band_delta + int(geo / 18u) - 7;
+        base = uvec3(100 + v, 107 + v, 122 + v);
+    } else if (mat == 5u) { // Ice
+        base = uvec3(186, 218, 238);
+    } else if (mat == 6u) { // Reef (wet sediment / verdigris)
+        base = uvec3(68, 164, 152 + int(geo / 16u));
+    } else if (mat == 7u) { // Sand (bright warm ochre — great for cut stairs!)
+        base = uvec3(220 + band_delta / 2, 184 + band_delta / 2, 114);
+    } else if (mat == 8u) { // Aetherstone (angular crystalline amethyst/cyan seam!)
+        bool glint = ((wx * 3 + wy * 5 + int(geo)) & 7) < 2;
+        base = glint ? uvec3(188, 224, 255) : uvec3(122, 146, 232);
+    } else if (mat == 9u) { // Obsidian (deep volcanic glass)
+        int facet = ((wx ^ wy) & 3) * 8;
+        base = uvec3(46 + facet, 34 + facet / 2, 68 + facet);
+    } else if (mat == 10u) {// Bedrock
+        base = uvec3(28, 24, 38);
+    } else {                // Unknown fallback
+        base = uvec3(255, 0, 255);
+    }
+
+    // Subtle light response (never drops contrast between edited & untouched strata)
+    uint shade = 148u + (light * 107u) / 255u;
+    ivec3 lit = (ivec3(base) * int(shade)) / 255;
+    return uvec3(clamp(lit, ivec3(0), ivec3(255)));
+}
+
+void main() {
+    uint x = gl_GlobalInvocationID.x;
+    uint y = gl_GlobalInvocationID.y;
+    if (x >= width || y >= height) return;
+
+    uint idx = y * stride + x;
+    uint packed = cells[idx];
+    uint mat = packed & 0xFFu;
+    uint moist = (packed >> 8u) & 0xFFu;
+    uint light = (packed >> 16u) & 0xFFu;
+    uint geo = (packed >> 24u) & 0xFFu;
+
+    int wx = origin_x + int(x);
+    int wy = origin_y + int(y);
+    uvec3 rgb = material_color(mat, moist, light, geo, wx, wy);
+
+    // Warm rim light on exposed top surfaces (solid directly below air/water)
+    if (mat >= 3u && mat <= 10u && y > 0u) {
+        uint above_mat = cells[(y - 1u) * stride + x] & 0xFFu;
+        if (above_mat == 0u || above_mat == 1u) {
+            rgb = min(rgb + uvec3(36u, 30u, 18u), uvec3(255u));
+        }
+    }
+
+    // Boundary overlay (bit 0): crisp gold line at region seam (256), soft cyan at chunk (32)
+    if ((flags & 1u) != 0u) {
+        if (floormod(wx, 256) == 0 || floormod(wy, 256) == 0) {
+            rgb = uvec3(248, 204, 68);
+        } else if (floormod(wx, 32) == 0 || floormod(wy, 32) == 0) {
+            rgb = (rgb * 3u + uvec3(72u, 186u, 224u)) / 4u;
+        }
+    }
+
+    // Residency / pressure overlay (bit 1)
+    if ((flags & 2u) != 0u) {
+        uint ov = overlay[idx];
+        if (ov == 1u) { // Dirty
+            rgb = (rgb * 2u + uvec3(240u, 136u, 36u)) / 3u;
+        } else if (ov == 2u) { // Loaded clean
+            rgb = (rgb * 4u + uvec3(64u, 210u, 128u)) / 5u;
+        } else if (ov == 3u) { // Blocked / unavailable
+            rgb = uvec3(215, 48, 178);
+        }
+    }
+
+    // Edit diff highlight (bit 2)
+    if ((flags & 4u) != 0u && overlay[idx] == 4u) {
+        rgb = (rgb + uvec3(255u, 238u, 110u)) / 2u;
+    }
+
+    pixels[y * width + x] = pack_rgba(rgb);
+}
