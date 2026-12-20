@@ -5,6 +5,7 @@ use crate::genesis::{self, stream::Stream, Cell, Habitat, Matter, Size};
 
 pub mod population;
 pub mod region_store;
+pub mod render_snapshot;
 pub mod scheduling;
 pub mod terrain;
 

@@ -28,6 +28,7 @@ jobs:
       - run: bash tools/check-contracts.sh
       - run: bash tools/check-worldforge-host.sh
       - run: cargo test --manifest-path engine/eidolith/Cargo.toml --locked --offline --release --example worldforge_atlas
+      - run: cargo test --manifest-path engine/eidolith/Cargo.toml --locked --offline --release --example worldforge_ecology_survey
       - run: cargo run --manifest-path engine/eidolith/Cargo.toml --locked --offline --release --example independent_engine_demo
       - name: Software Vulkan sample
         run: |
@@ -43,6 +44,7 @@ jobs:
           export VK_DRIVER_FILES=$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' -print -quit)
           test -f "$VK_DRIVER_FILES"
           build/client/eidolith_client_demo build/frames
+          bash tools/check-worldforge-material.sh "$RUNNER_TEMP/worldforge-material"
   android:
     runs-on: ubuntu-24.04
     timeout-minutes: 35
