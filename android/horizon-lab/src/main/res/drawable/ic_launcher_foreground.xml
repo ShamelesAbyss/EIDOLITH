@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Horizon ridge silhouette -->
+    <path android:fillColor="#7B96EC" android:pathData="M18,62 L38,44 L54,54 L72,38 L90,62 Z" />
+    <!-- Strata bands -->
+    <path android:fillColor="#3A4668" android:pathData="M18,62 H90 V72 H18 Z" />
+    <path android:fillColor="#262E48" android:pathData="M18,72 H90 V84 H18 Z" />
+    <!-- Gold region-boundary line -->
+    <path android:fillColor="#F8CC44" android:pathData="M53,26 H55 V84 H53 Z" />
+    <!-- Cut Aetherstone stair -->
+    <path android:fillColor="#BCE0FF" android:pathData="M34,74 L74,52 L76,55 L36,77 Z" />
+</vector>

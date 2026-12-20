@@ -9,9 +9,11 @@ license = "Apache-2.0"
 [features]
 default = []
 vesperwake-adapter = ["eidolith/vesperwake-adapter"]
+horizon-v2 = ["dep:eidolith-horizon"]
 
 [lib]
 crate-type = ["staticlib"]
 
 [dependencies]
 eidolith = { path = "../eidolith" }
+eidolith-horizon = { path = "../eidolith-horizon", optional = true }
