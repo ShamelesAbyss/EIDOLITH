@@ -1,4 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
+// Direct Vulkan presenter hardened for Android foldables (Pixel 10 Pro Fold / PowerVR DXT).
+//
+// Root-cause fix for the v0.2.0 9,456/9,456 swapchain recreation defect:
+//   1. Previously, `preTransform` was forced to `VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR`
+//      even when SurfaceFlinger reported a rotated `currentTransform` (ROTATE_90/270),
+//      causing `vkQueuePresentKHR` to return `VK_SUBOPTIMAL_KHR` every frame.
+//   2. Previously, `VK_SUBOPTIMAL_KHR` unconditionally set `need_recreate = true`,
+//      forcing a full swapchain rebuild on 100% of presented frames.
+//
+// Now:
+//   - Matches `caps.currentTransform` directly when it is a supported 0/90/180/270
+//     cardinal rotation and pre-rotates the staging image cleanly on upload so the
+//     presented image stays upright with native `VK_SUCCESS` presents.
+//   - NEVER enters a recreate loop on `VK_SUBOPTIMAL_KHR` when the surface extent
+//     and transform still match the active swapchain.
+//   - Tracks `suboptimal_presents`, `out_of_date_count`, `pre_transform`, and
+//     `current_transform` separately for transparent physical-device diagnostics.
 #include "horizon_vk_surface.hpp"
 
 #define VK_USE_PLATFORM_ANDROID_KHR
@@ -12,6 +29,18 @@
 
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, "HorizonVk", __VA_ARGS__)
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, "HorizonVk", __VA_ARGS__)
+
+static bool isCardinalTransform(VkSurfaceTransformFlagBitsKHR t) {
+    return t == VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR
+        || t == VK_SURFACE_TRANSFORM_ROTATE_90_BIT_KHR
+        || t == VK_SURFACE_TRANSFORM_ROTATE_180_BIT_KHR
+        || t == VK_SURFACE_TRANSFORM_ROTATE_270_BIT_KHR;
+}
+
+static bool swapsAxes(VkSurfaceTransformFlagBitsKHR t) {
+    return t == VK_SURFACE_TRANSFORM_ROTATE_90_BIT_KHR
+        || t == VK_SURFACE_TRANSFORM_ROTATE_270_BIT_KHR;
+}
 
 struct HorizonVkSurface::Impl {
     VkInstance instance = VK_NULL_HANDLE;
@@ -29,6 +58,8 @@ struct HorizonVkSurface::Impl {
     VkSwapchainKHR swapchain = VK_NULL_HANDLE;
     VkFormat swap_format = VK_FORMAT_R8G8B8A8_UNORM;
     VkExtent2D swap_extent{0, 0};
+    VkSurfaceTransformFlagBitsKHR swap_pre_transform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
+    VkSurfaceTransformFlagBitsKHR last_current_transform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
     std::vector<VkImage> swap_images;
 
     VkCommandPool cmd_pool = VK_NULL_HANDLE;
@@ -39,7 +70,7 @@ struct HorizonVkSurface::Impl {
     VkQueryPool query_pool = VK_NULL_HANDLE;
     bool query_pending = false;
 
-    // Staging buffer + linear upload image
+    // Staging buffer + optimal upload image (dimensions match post-rotation upload)
     VkBuffer staging_buf = VK_NULL_HANDLE;
     VkDeviceMemory staging_mem = VK_NULL_HANDLE;
     VkDeviceSize staging_size = 0;
@@ -53,10 +84,13 @@ struct HorizonVkSurface::Impl {
     int32_t req_w = 0;
     int32_t req_h = 0;
     bool need_recreate = false;
+    std::chrono::steady_clock::time_point last_recreate_time{};
 
     uint64_t frames_presented = 0;
     uint64_t swapchain_recreations = 0;
     uint64_t swapchain_generation = 0;
+    uint64_t suboptimal_presents = 0;
+    uint64_t out_of_date_count = 0;
     int64_t last_gpu_pass_us = -1;
     int64_t last_cpu_upload_us = 0;
     std::string device_name = "uninitialized";
@@ -77,7 +111,7 @@ struct HorizonVkSurface::Impl {
         VkApplicationInfo app{};
         app.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
         app.pApplicationName = "EIDOLITH Horizon Lab";
-        app.applicationVersion = VK_MAKE_VERSION(0, 1, 0);
+        app.applicationVersion = VK_MAKE_VERSION(0, 2, 1);
         app.apiVersion = VK_API_VERSION_1_1;
 
         const char* inst_exts[] = {
@@ -263,6 +297,19 @@ struct HorizonVkSurface::Impl {
         }
     }
 
+    bool surfaceChangedFromSwapchain(VkSurfaceCapabilitiesKHR& out_caps) {
+        if (vkGetPhysicalDeviceSurfaceCapabilitiesKHR(phys, surface, &out_caps) != VK_SUCCESS) {
+            return false;
+        }
+        last_current_transform = out_caps.currentTransform;
+        bool extent_changed = (out_caps.currentExtent.width != UINT32_MAX &&
+                               (out_caps.currentExtent.width != swap_extent.width ||
+                                out_caps.currentExtent.height != swap_extent.height));
+        bool transform_changed = (out_caps.currentTransform != swap_pre_transform) &&
+                                 isCardinalTransform(out_caps.currentTransform);
+        return extent_changed || transform_changed;
+    }
+
     bool createSwapchain() {
         if (surface == VK_NULL_HANDLE || req_w <= 0 || req_h <= 0) return false;
         VkSurfaceCapabilitiesKHR caps{};
@@ -270,10 +317,23 @@ struct HorizonVkSurface::Impl {
             last_error = "surface capabilities failed";
             return false;
         }
+        last_current_transform = caps.currentTransform;
+
+        // Match SurfaceFlinger's currentTransform natively for cardinal rotations so
+        // Android DPU does not return VK_SUBOPTIMAL_KHR on every single frame.
+        VkSurfaceTransformFlagBitsKHR pre_tx = isCardinalTransform(caps.currentTransform)
+            ? caps.currentTransform
+            : ((caps.supportedTransforms & VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR)
+                   ? VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR
+                   : caps.currentTransform);
+
         VkExtent2D ext = caps.currentExtent;
         if (ext.width == UINT32_MAX) {
-            ext.width = std::clamp(uint32_t(req_w), caps.minImageExtent.width, caps.maxImageExtent.width);
-            ext.height = std::clamp(uint32_t(req_h), caps.minImageExtent.height, caps.maxImageExtent.height);
+            uint32_t w = uint32_t(req_w);
+            uint32_t h = uint32_t(req_h);
+            if (swapsAxes(pre_tx)) std::swap(w, h);
+            ext.width = std::clamp(w, caps.minImageExtent.width, caps.maxImageExtent.width);
+            ext.height = std::clamp(h, caps.minImageExtent.height, caps.maxImageExtent.height);
         }
         if (ext.width == 0 || ext.height == 0) return false;
 
@@ -301,9 +361,7 @@ struct HorizonVkSurface::Impl {
         sci.imageArrayLayers = 1;
         sci.imageUsage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
         sci.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
-        sci.preTransform = (caps.supportedTransforms & VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR)
-            ? VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR
-            : caps.currentTransform;
+        sci.preTransform = pre_tx;
         sci.compositeAlpha = (caps.supportedCompositeAlpha & VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR)
             ? VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR
             : VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR;
@@ -324,6 +382,7 @@ struct HorizonVkSurface::Impl {
         }
         swapchain = next;
         swap_extent = ext;
+        swap_pre_transform = pre_tx;
         uint32_t sc_count = 0;
         vkGetSwapchainImagesKHR(device, swapchain, &sc_count, nullptr);
         swap_images.resize(sc_count);
@@ -331,8 +390,47 @@ struct HorizonVkSurface::Impl {
         swapchain_generation++;
         if (swapchain_generation > 1) swapchain_recreations++;
         need_recreate = false;
+        last_recreate_time = std::chrono::steady_clock::now();
         last_error.clear();
+        LOGI("Swapchain gen=%llu %ux%u preTx=0x%x curTx=0x%x",
+             (unsigned long long)swapchain_generation, ext.width, ext.height,
+             unsigned(pre_tx), unsigned(caps.currentTransform));
         return true;
+    }
+
+    void copyWithTransform(const uint32_t* src, int32_t in_w, int32_t in_h,
+                           uint32_t* dst, VkSurfaceTransformFlagBitsKHR tx) const {
+        if (tx == VK_SURFACE_TRANSFORM_ROTATE_90_BIT_KHR) {
+            // Output dims are (in_h, in_w); pre-rotate 270 deg so compositor's +90 yields upright.
+            const int32_t out_w = in_h;
+            for (int32_t y = 0; y < in_h; ++y) {
+                for (int32_t x = 0; x < in_w; ++x) {
+                    int32_t dx = y;
+                    int32_t dy = in_w - 1 - x;
+                    dst[size_t(dy) * size_t(out_w) + size_t(dx)] = src[size_t(y) * size_t(in_w) + size_t(x)];
+                }
+            }
+        } else if (tx == VK_SURFACE_TRANSFORM_ROTATE_270_BIT_KHR) {
+            // Output dims are (in_h, in_w); pre-rotate 90 deg so compositor's +270 yields upright.
+            const int32_t out_w = in_h;
+            for (int32_t y = 0; y < in_h; ++y) {
+                for (int32_t x = 0; x < in_w; ++x) {
+                    int32_t dx = in_h - 1 - y;
+                    int32_t dy = x;
+                    dst[size_t(dy) * size_t(out_w) + size_t(dx)] = src[size_t(y) * size_t(in_w) + size_t(x)];
+                }
+            }
+        } else if (tx == VK_SURFACE_TRANSFORM_ROTATE_180_BIT_KHR) {
+            for (int32_t y = 0; y < in_h; ++y) {
+                for (int32_t x = 0; x < in_w; ++x) {
+                    int32_t dx = in_w - 1 - x;
+                    int32_t dy = in_h - 1 - y;
+                    dst[size_t(dy) * size_t(in_w) + size_t(dx)] = src[size_t(y) * size_t(in_w) + size_t(x)];
+                }
+            }
+        } else {
+            std::memcpy(dst, src, size_t(in_w) * size_t(in_h) * 4);
+        }
     }
 
     void barrier(VkImage img, VkImageLayout old_l, VkImageLayout new_l,
@@ -411,21 +509,26 @@ bool HorizonVkSurface::attach(ANativeWindow* window, int32_t width, int32_t heig
 }
 
 void HorizonVkSurface::resize(int32_t width, int32_t height) {
-    impl_->req_w = width;
-    impl_->req_h = height;
-    impl_->need_recreate = true;
+    if (width != impl_->req_w || height != impl_->req_h) {
+        impl_->req_w = width;
+        impl_->req_h = height;
+        impl_->need_recreate = true;
+    }
 }
 
 void HorizonVkSurface::detach() {
     impl_->shutdownSurface();
 }
 
-bool HorizonVkSurface::presentRgba(const uint32_t* pixels, int32_t src_w, int32_t src_h) {
-    if (!pixels || src_w <= 0 || src_h <= 0 || impl_->surface == VK_NULL_HANDLE) return false;
+bool HorizonVkSurface::presentRgba(const uint32_t* pixels, int32_t in_w, int32_t in_h) {
+    if (!pixels || in_w <= 0 || in_h <= 0 || impl_->surface == VK_NULL_HANDLE) return false;
     if (impl_->need_recreate || impl_->swapchain == VK_NULL_HANDLE) {
         if (!impl_->createSwapchain()) return false;
     }
-    if (!impl_->ensureSource(src_w, src_h)) return false;
+
+    const int32_t up_w = swapsAxes(impl_->swap_pre_transform) ? in_h : in_w;
+    const int32_t up_h = swapsAxes(impl_->swap_pre_transform) ? in_w : in_h;
+    if (!impl_->ensureSource(up_w, up_h)) return false;
 
     const auto t0 = std::chrono::steady_clock::now();
     vkWaitForFences(impl_->device, 1, &impl_->fence, VK_TRUE, UINT64_MAX);
@@ -446,6 +549,7 @@ bool HorizonVkSurface::presentRgba(const uint32_t* pixels, int32_t src_w, int32_
     VkResult ar = vkAcquireNextImageKHR(impl_->device, impl_->swapchain, 50'000'000ULL,
                                         impl_->sem_acquired, VK_NULL_HANDLE, &img_idx);
     if (ar == VK_ERROR_OUT_OF_DATE_KHR) {
+        impl_->out_of_date_count++;
         impl_->need_recreate = true;
         return false;
     }
@@ -453,10 +557,13 @@ bool HorizonVkSurface::presentRgba(const uint32_t* pixels, int32_t src_w, int32_
         impl_->last_error = "vkAcquireNextImageKHR failed: " + std::to_string(ar);
         return false;
     }
+    if (ar == VK_SUBOPTIMAL_KHR) {
+        impl_->suboptimal_presents++;
+    }
 
-    // Upload RGBA pixels to host-coherent staging buffer
-    const size_t bytes = size_t(src_w) * size_t(src_h) * 4;
-    std::memcpy(impl_->staging_map, pixels, bytes);
+    impl_->copyWithTransform(pixels, in_w, in_h,
+                             static_cast<uint32_t*>(impl_->staging_map),
+                             impl_->swap_pre_transform);
     impl_->last_cpu_upload_us = std::chrono::duration_cast<std::chrono::microseconds>(
         std::chrono::steady_clock::now() - t0).count();
 
@@ -478,7 +585,7 @@ bool HorizonVkSurface::presentRgba(const uint32_t* pixels, int32_t src_w, int32_
 
     VkBufferImageCopy region{};
     region.imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 };
-    region.imageExtent = { uint32_t(src_w), uint32_t(src_h), 1 };
+    region.imageExtent = { uint32_t(up_w), uint32_t(up_h), 1 };
     vkCmdCopyBufferToImage(impl_->cmd_buf, impl_->staging_buf, impl_->src_image,
                            VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
 
@@ -492,7 +599,7 @@ bool HorizonVkSurface::presentRgba(const uint32_t* pixels, int32_t src_w, int32_
 
     VkImageBlit blit{};
     blit.srcSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 };
-    blit.srcOffsets[1] = { src_w, src_h, 1 };
+    blit.srcOffsets[1] = { up_w, up_h, 1 };
     blit.dstSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 };
     blit.dstOffsets[1] = { int32_t(impl_->swap_extent.width), int32_t(impl_->swap_extent.height), 1 };
     vkCmdBlitImage(impl_->cmd_buf, impl_->src_image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
@@ -532,10 +639,27 @@ bool HorizonVkSurface::presentRgba(const uint32_t* pixels, int32_t src_w, int32_
     pi.pSwapchains = &impl_->swapchain;
     pi.pImageIndices = &img_idx;
     VkResult pr = vkQueuePresentKHR(impl_->queue, &pi);
-    if (pr == VK_ERROR_OUT_OF_DATE_KHR || pr == VK_SUBOPTIMAL_KHR) {
+
+    if (pr == VK_ERROR_OUT_OF_DATE_KHR) {
+        impl_->out_of_date_count++;
         impl_->need_recreate = true;
+        return false;
     }
-    if (pr == VK_SUCCESS || pr == VK_SUBOPTIMAL_KHR) {
+    if (pr == VK_SUBOPTIMAL_KHR) {
+        impl_->suboptimal_presents++;
+        // ONLY recreate if extent or transform actually changed AND cooldown elapsed!
+        auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() - impl_->last_recreate_time).count();
+        if (elapsed >= 250) {
+            VkSurfaceCapabilitiesKHR caps{};
+            if (impl_->surfaceChangedFromSwapchain(caps)) {
+                impl_->need_recreate = true;
+            }
+        }
+        impl_->frames_presented++;
+        return true;
+    }
+    if (pr == VK_SUCCESS) {
         impl_->frames_presented++;
         return true;
     }
@@ -548,12 +672,16 @@ HorizonVkStats HorizonVkSurface::stats() const {
         impl_->frames_presented,
         impl_->swapchain_recreations,
         impl_->swapchain_generation,
+        impl_->suboptimal_presents,
+        impl_->out_of_date_count,
         impl_->last_gpu_pass_us,
         impl_->last_cpu_upload_us,
         impl_->swap_extent.width,
         impl_->swap_extent.height,
         (impl_->swapchain != VK_NULL_HANDLE) ? 1u : 0u,
         impl_->timestamp_supported ? 1u : 0u,
+        uint32_t(impl_->swap_pre_transform),
+        uint32_t(impl_->last_current_transform),
     };
 }
 

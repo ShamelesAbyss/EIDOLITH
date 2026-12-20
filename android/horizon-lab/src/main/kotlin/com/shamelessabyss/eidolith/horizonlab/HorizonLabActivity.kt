@@ -23,6 +23,7 @@ import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowInsets
 import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
@@ -101,9 +102,22 @@ class HorizonLabActivity : Activity(), SurfaceHolder.Callback {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(Color.rgb(12, 16, 26))
+            fitsSystemWindows = true
+        }
+        // Explicitly inset for status bar, camera cutout, and gesture navigation pill
+        root.setOnApplyWindowInsetsListener { v, insets ->
+            if (Build.VERSION.SDK_INT >= 30) {
+                val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+                v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+                WindowInsets.CONSUMED
+            } else {
+                @Suppress("DEPRECATION")
+                v.setPadding(insets.systemWindowInsetLeft, insets.systemWindowInsetTop, insets.systemWindowInsetRight, insets.systemWindowInsetBottom)
+                insets
+            }
         }
 
-        // Top bar: status + Emergency STOP
+        // Top bar: status + immediately discoverable Export JSON/TXT + Emergency STOP
         val topBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -112,19 +126,43 @@ class HorizonLabActivity : Activity(), SurfaceHolder.Callback {
         }
         statusBanner = TextView(this).apply {
             setTextColor(Color.rgb(220, 232, 250))
-            textSize = 12f
+            textSize = 11.5f
             typeface = Typeface.MONOSPACE
-            text = "EIDOLITH Horizon Lab • WorldForge IV"
+            text = "EIDOLITH Horizon Lab • v0.2.1"
+        }
+        val jsonTopBtn = Button(this).apply {
+            text = "JSON"
+            textSize = 11f
+            setTextColor(Color.WHITE)
+            setBackgroundColor(Color.rgb(42, 78, 122))
+            setPadding(16, 8, 16, 8)
+            val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            lp.setMargins(6, 0, 4, 0)
+            layoutParams = lp
+            setOnClickListener { exportReport(asJson = true) }
+        }
+        val txtTopBtn = Button(this).apply {
+            text = "TXT"
+            textSize = 11f
+            setTextColor(Color.WHITE)
+            setBackgroundColor(Color.rgb(42, 78, 122))
+            setPadding(16, 8, 16, 8)
+            val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            lp.setMargins(0, 0, 6, 0)
+            layoutParams = lp
+            setOnClickListener { exportReport(asJson = false) }
         }
         val stopBtn = Button(this).apply {
             text = "STOP"
             textSize = 12f
             setTextColor(Color.WHITE)
             setBackgroundColor(Color.rgb(196, 38, 48))
-            setPadding(24, 8, 24, 8)
+            setPadding(20, 8, 20, 8)
             setOnClickListener { emergencyStop("User STOP pressed") }
         }
         topBar.addView(statusBanner, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        topBar.addView(jsonTopBtn)
+        topBar.addView(txtTopBtn)
         topBar.addView(stopBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 
         // Viewport container with Vulkan SurfaceView + toggleable overlay
@@ -171,8 +209,6 @@ class HorizonLabActivity : Activity(), SurfaceHolder.Callback {
         addBtn(row1, "Grid") { showBoundaries = !showBoundaries }
         addBtn(row1, "HUD") { showOverlay = !showOverlay; overlayText.visibility = if (showOverlay) View.VISIBLE else View.GONE }
         addBtn(row1, "Home") { centerX = 0; centerY = defaultYForSize(sizeIndex); zoomWidth = 128 }
-        addBtn(row1, "JSON") { exportReport(asJson = true) }
-        addBtn(row1, "TXT") { exportReport(asJson = false) }
 
         // Scrollable Row 2: 7 Bounded Stress Presets
         val row2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(8, 2, 8, 8) }
@@ -569,7 +605,8 @@ class HorizonLabActivity : Activity(), SurfaceHolder.Callback {
                         appendLine("[$vkActive] $vkDev")
                         appendLine("Preset: $activePreset")
                         appendLine("World: ${sizeNames[sizeIndex]} #$worldTag seed=$seed")
-                        appendLine("Cam: ($centerX,$centerY) w=$zoomWidth  SwapRec=${s[12]}")
+                        appendLine("Cam: ($centerX,$centerY) w=$zoomWidth")
+                        appendLine("SwapRec=${s[12]} SubOpt=${s[16]} OOD=${s[17]} Tx=${s[18]}/${s[19]}")
                         appendLine("Present FPS: %.1f | Callback: %.1f Hz".format(measuredPresentFps, callbackRateHz))
                         appendLine("CPU prep: %.2f ms | GPU pass: %s".format(lastCpuPrepMs, gpuStr))
                         appendLine("Frame p50/p95/p99/max: %.1f/%.1f/%.1f/%.1f ms".format(p50, p95, p99, maxMs))
@@ -602,7 +639,7 @@ class HorizonLabActivity : Activity(), SurfaceHolder.Callback {
 
     private fun exportReport(asJson: Boolean) {
         val h = handle
-        val s = if (h != 0L) HorizonLabNative.queryStats(h) else LongArray(16)
+        val s = if (h != 0L) HorizonLabNative.queryStats(h) else LongArray(20)
         val (p50, p95, p99, maxMs) = framePercentiles()
         val vkDev = HorizonLabNative.queryVulkanDevice()
         val diskBytes = storageBytes()
@@ -614,7 +651,7 @@ class HorizonLabActivity : Activity(), SurfaceHolder.Callback {
                 {
                   "app": "EIDOLITH Horizon Lab",
                   "application_id": "com.shamelessabyss.eidolith.horizonlab",
-                  "version": "0.2.0-worldforge-iv",
+                  "version": "0.2.1-v0.1.0-release",
                   "vulkan_device": "$vkDev",
                   "vulkan_active": ${s[14] == 1L},
                   "gpu_timestamp_supported": ${s[15] == 1L},
@@ -638,6 +675,10 @@ class HorizonLabActivity : Activity(), SurfaceHolder.Callback {
                   "queue_depth": ${s[10]},
                   "frames_presented": ${s[11]},
                   "swapchain_recreations": ${s[12]},
+                  "suboptimal_presents": ${s[16]},
+                  "out_of_date_count": ${s[17]},
+                  "pre_transform_bits": ${s[18]},
+                  "current_transform_bits": ${s[19]},
                   "storage_bytes": $diskBytes,
                   "thermal_status": "$thermal",
                   "preset": "$activePreset",
@@ -647,8 +688,8 @@ class HorizonLabActivity : Activity(), SurfaceHolder.Callback {
         } else {
             lastExportMime = "text/plain"
             lastExportContent = buildString {
-                appendLine("EIDOLITH Horizon Lab — WorldForge IV Benchmark Report")
-                appendLine("====================================================")
+                appendLine("EIDOLITH Horizon Lab — v0.1.0 Release Benchmark Report")
+                appendLine("======================================================")
                 appendLine("Vulkan backend : $vkDev (active=${s[14] == 1L})")
                 appendLine("World          : ${sizeNames[sizeIndex]} #$worldTag (seed=$seed)")
                 appendLine("Preset         : $activePreset")
@@ -657,7 +698,7 @@ class HorizonLabActivity : Activity(), SurfaceHolder.Callback {
                 appendLine("GPU pass time  : ${if (s[15] == 1L && s[13] >= 0) "${s[13]} us" else "unsupported/pending"}")
                 appendLine("Memory (logic) : live=${s[8]/1024} KiB peak=${s[7]/1024} KiB cap=${budgetMiB} MiB")
                 appendLine("Durable state  : rev=${s[2]} accepted=${s[1]} edits=${s[3]} openFiles=${s[9]}")
-                appendLine("Swapchain      : frames=${s[11]} recreations=${s[12]}")
+                appendLine("Swapchain      : frames=${s[11]} recreations=${s[12]} suboptimal=${s[16]} outOfDate=${s[17]} preTx=${s[18]} curTx=${s[19]}")
                 appendLine("Storage        : ${diskBytes/1024} KiB (cap 256 MiB)")
                 appendLine("Thermal status : $thermal")
             }

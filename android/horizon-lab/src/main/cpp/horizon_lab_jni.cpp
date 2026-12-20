@@ -268,7 +268,7 @@ Java_com_shamelessabyss_eidolith_horizonlab_HorizonLabNative_renderVulkanFrame(
 JNIEXPORT jlongArray JNICALL
 Java_com_shamelessabyss_eidolith_horizonlab_HorizonLabNative_queryStats(
     JNIEnv* env, jclass, jlong handle) {
-    jlongArray arr = env->NewLongArray(16);
+    jlongArray arr = env->NewLongArray(20);
     if (!arr || handle == 0) return arr;
     EidolithHorizonStatsV2 s{};
     HorizonVkStats vks{};
@@ -277,7 +277,7 @@ Java_com_shamelessabyss_eidolith_horizonlab_HorizonLabNative_queryStats(
         vks = g_vk.stats();
     }
     if (eidolith_horizon_v2_stats(reinterpret_cast<EidolithHorizonV2*>(handle), &s) == EIDOLITH_HORIZON_V2_OK) {
-        jlong vals[16] = {
+        jlong vals[20] = {
             static_cast<jlong>(s.session_gen),
             static_cast<jlong>(s.accepted_revision),
             static_cast<jlong>(s.durable_revision),
@@ -294,8 +294,12 @@ Java_com_shamelessabyss_eidolith_horizonlab_HorizonLabNative_queryStats(
             static_cast<jlong>(vks.last_gpu_pass_us),
             static_cast<jlong>(vks.active),
             static_cast<jlong>(vks.timestamp_supported),
+            static_cast<jlong>(vks.suboptimal_presents),
+            static_cast<jlong>(vks.out_of_date_count),
+            static_cast<jlong>(vks.pre_transform),
+            static_cast<jlong>(vks.current_transform),
         };
-        env->SetLongArrayRegion(arr, 0, 16, vals);
+        env->SetLongArrayRegion(arr, 0, 20, vals);
     }
     return arr;
 }
