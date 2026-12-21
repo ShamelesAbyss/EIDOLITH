@@ -33,7 +33,7 @@ Durable qualification record for **WorldForge VII — Overdrive**, cleanly stack
 | **The Broken Ridge Proof Expedition** | `overdrive_core` | Natural seed discovered + 3-sibling comparison (`untouched_control`, `direct_cut`, `braced_diversion`) | **VERIFIED** (host) |
 | **Flight Recorder** | `overdrive_core` | Zero-alloc steady ring; latches pre-stall snapshot on `SevereStall` | **VERIFIED** (host) |
 | **Isolated 3D Track (curved world + stale mesh ticket)** | `eidolith-cosmogenesis-3d` | Shared faces, normals, cross-brick edit, `curved_local_up_milli`, stale ticket rejection; excluded from Android 2D | **VERIFIED** (host) |
-| **VI 1,800s Continuous Soak** | `cosmo_endurance_soak` (`D:\eidolith-wf6\stores\vi_soak_1800s`) | Running live in background (`task-253`); outputs `vi_soak_1800s.json` | **IN_PROGRESS** |
+| **VI 1,800s Continuous Soak** | `cosmo_endurance_soak` (`D:\eidolith-wf6\evidence\vi_soak_1800s.json`) | **`1,800s` continuous (`30m03s`)**, **`147,056,847` cycles**, `p50=11 us`, `p95=16 us`, `p99=20 us`, **`max=51.305 ms`** (0 stalls > 100 ms!), `final_live_bytes=789,656 B` (`+1,560 B` vs 15s run!), `peak_bytes=789,656 B`, `durable_rev=6` | **VERIFIED** (host) |
 | **VII 7,200s (2-hr) Endurance Run** | Host | Not yet executed within this interactive session window | **UNMEASURED** |
 | **Signed QA APK + Private Drive Upload** | `eidolith-horizon-lab-qa.jks` (`5c7ef440...`) | Keystore present; password/env var not configured on host (never guessed or swapped) | **BLOCKED_EXTERNAL** |
 | **Physical Pixel 10 Pro Fold (GrapheneOS)** | Touch-only route (`docs/first-phone-run.md`) | Requires owner device | **UNMEASURED** |
