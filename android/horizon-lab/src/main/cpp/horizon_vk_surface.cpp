@@ -21,6 +21,7 @@
 #define VK_USE_PLATFORM_ANDROID_KHR
 #include <android/log.h>
 #include <vulkan/vulkan.h>
+#include "horizon_rotation.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -398,41 +399,6 @@ struct HorizonVkSurface::Impl {
         return true;
     }
 
-    void copyWithTransform(const uint32_t* src, int32_t in_w, int32_t in_h,
-                           uint32_t* dst, VkSurfaceTransformFlagBitsKHR tx) const {
-        if (tx == VK_SURFACE_TRANSFORM_ROTATE_90_BIT_KHR) {
-            // Output dims are (in_h, in_w); pre-rotate 270 deg so compositor's +90 yields upright.
-            const int32_t out_w = in_h;
-            for (int32_t y = 0; y < in_h; ++y) {
-                for (int32_t x = 0; x < in_w; ++x) {
-                    int32_t dx = y;
-                    int32_t dy = in_w - 1 - x;
-                    dst[size_t(dy) * size_t(out_w) + size_t(dx)] = src[size_t(y) * size_t(in_w) + size_t(x)];
-                }
-            }
-        } else if (tx == VK_SURFACE_TRANSFORM_ROTATE_270_BIT_KHR) {
-            // Output dims are (in_h, in_w); pre-rotate 90 deg so compositor's +270 yields upright.
-            const int32_t out_w = in_h;
-            for (int32_t y = 0; y < in_h; ++y) {
-                for (int32_t x = 0; x < in_w; ++x) {
-                    int32_t dx = in_h - 1 - y;
-                    int32_t dy = x;
-                    dst[size_t(dy) * size_t(out_w) + size_t(dx)] = src[size_t(y) * size_t(in_w) + size_t(x)];
-                }
-            }
-        } else if (tx == VK_SURFACE_TRANSFORM_ROTATE_180_BIT_KHR) {
-            for (int32_t y = 0; y < in_h; ++y) {
-                for (int32_t x = 0; x < in_w; ++x) {
-                    int32_t dx = in_w - 1 - x;
-                    int32_t dy = in_h - 1 - y;
-                    dst[size_t(dy) * size_t(in_w) + size_t(dx)] = src[size_t(y) * size_t(in_w) + size_t(x)];
-                }
-            }
-        } else {
-            std::memcpy(dst, src, size_t(in_w) * size_t(in_h) * 4);
-        }
-    }
-
     void barrier(VkImage img, VkImageLayout old_l, VkImageLayout new_l,
                  VkAccessFlags src_a, VkAccessFlags dst_a,
                  VkPipelineStageFlags src_s, VkPipelineStageFlags dst_s) {
@@ -561,7 +527,7 @@ bool HorizonVkSurface::presentRgba(const uint32_t* pixels, int32_t in_w, int32_t
         impl_->suboptimal_presents++;
     }
 
-    impl_->copyWithTransform(pixels, in_w, in_h,
+    horizon::copyWithTransform(pixels, in_w, in_h,
                              static_cast<uint32_t*>(impl_->staging_map),
                              impl_->swap_pre_transform);
     impl_->last_cpu_upload_us = std::chrono::duration_cast<std::chrono::microseconds>(
