@@ -87,6 +87,36 @@ impl BrickVolume {
     }
 }
 
+/// Curved-world local-up coordinate model (isolated 3D feasibility track).
+/// Given a position on a shell of radius `R` around origin `(0, 0, 0)`, returns
+/// unit-scaled integer local-up vector (in 1/1000 units) without float drift.
+pub fn curved_local_up_milli(x: i32, y: i32, z: i32) -> [i32; 3] {
+    let fx = i64::from(x);
+    let fy = i64::from(y);
+    let fz = i64::from(z);
+    let mag_sq = fx * fx + fy * fy + fz * fz;
+    if mag_sq == 0 {
+        return [0, 1000, 0];
+    }
+    let mag = (mag_sq as f64).sqrt().max(1.0);
+    [
+        ((fx as f64 * 1000.0) / mag) as i32,
+        ((fy as f64 * 1000.0) / mag) as i32,
+        ((fz as f64 * 1000.0) / mag) as i32,
+    ]
+}
+
+/// Asynchronous mesh ticket rejecting stale revisions cleanly.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct MeshTicket {
+    pub brick: BrickKey,
+    pub revision: u64,
+}
+
+pub fn accept_mesh_ticket(current_rev: u64, ticket: MeshTicket) -> bool {
+    ticket.revision == current_rev
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -113,5 +143,14 @@ mod tests {
         let obj_a = vol.export_brick_obj(BrickKey { bx: 0, by: 0, bz: 0 });
         let obj_b = vol.export_brick_obj(BrickKey { bx: 1, by: 0, bz: 0 });
         assert!(obj_a.contains("f ") && obj_b.contains("f "));
+
+        // Curved-world local-up test & stale async mesh ticket rejection.
+        let up_north = curved_local_up_milli(0, 1000, 0);
+        let up_east = curved_local_up_milli(1000, 0, 0);
+        assert_eq!(up_north, [0, 1000, 0]);
+        assert_eq!(up_east, [1000, 0, 0]);
+        let br = BrickKey { bx: 0, by: 0, bz: 0 };
+        assert!(!accept_mesh_ticket(5, MeshTicket { brick: br, revision: 4 }));
+        assert!(accept_mesh_ticket(5, MeshTicket { brick: br, revision: 5 }));
     }
 }
