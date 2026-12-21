@@ -23,6 +23,50 @@ static std::string to_string(JNIEnv* env, jstring js) {
 
 static HorizonVkSurface g_vk;
 static std::mutex g_vk_mu;
+// Persistent reusable frame scratch buffers (zero heap alloc on steady warmed frames!)
+static std::vector<uint8_t> g_cells_buf;
+static std::vector<uint32_t> g_rgba_buf;
+static std::vector<uint8_t> g_cosmo_mat_buf;
+static std::mutex g_scratch_mu;
+
+static void color_for_cosmo_matter(uint8_t m, int32_t wx, int32_t wy, int& r, int& g, int& b) {
+    int grain = (((wx * 73856093) ^ (wy * 19349663)) & 15) - 8;
+    switch (m) {
+        case 0:  r = 24;  g = 36;  b = 58;  break;
+        case 1:  r = 28;  g = 114; b = 178 + (wx & 3) * 4; break;
+        case 2:  r = 242; g = 92;  b = 24;  break;
+        case 3:  r = 112 + grain; g = 82 + grain; b = 54 + grain; break;
+        case 4:  r = 110 + grain; g = 116 + grain; b = 126 + grain; break;
+        case 5:  r = 172; g = 224; b = 245; break;
+        case 6:  r = 178; g = 126; b = 116; break;
+        case 7:  r = 212 + grain; g = 186 + grain; b = 132 + grain; break;
+        case 8:  r = 152; g = 168; b = 210; break;
+        case 9:  r = 42;  g = 34;  b = 58;  break;
+        case 10: r = 24;  g = 22;  b = 30;  break;
+        case 11: r = 86 + grain;  g = 108 + grain; b = 62;  break; // Topsoil
+        case 12: r = 126 + grain; g = 90 + grain;  b = 58;  break; // Loam
+        case 13: r = 138 + grain; g = 102; b = 86;  break; // WetClay
+        case 14: r = 158 + grain; g = 140; b = 114; break; // Silt
+        case 15: r = 132 + grain; g = 128 + grain; b = 122; break; // Gravel
+        case 16: r = 68;  g = 54;  b = 42;  break; // Peat
+        case 17: r = 216 + grain; g = 212 + grain; b = 198; break; // Chalk
+        case 18: r = 78 + grain;  g = 86 + grain;  b = 98;  break; // Shale
+        case 19: r = 56 + grain;  g = 60 + grain;  b = 70;  break; // Basalt
+        case 20: r = 128; g = 104; b = 186 + (wx & 7) * 4; break; // CrystalHost
+        case 21: r = 228; g = 216; b = 178; break; // ShellBand
+        case 22: r = 134; g = 90;  b = 48;  break; // Timber
+        case 23: r = 44;  g = 38;  b = 36;  break; // CharredWood
+        case 24: r = 220; g = 232; b = 240; break; // Steam
+        case 25: r = 82;  g = 78;  b = 86;  break; // Smoke
+        case 26: r = 48;  g = 38;  b = 28;  break; // Oil
+        case 27: r = 132; g = 228; b = 72;  break; // Corrosive
+        case 28: r = 72;  g = 54;  b = 52;  break; // Crust
+        case 29: r = 120; g = 118; b = 116; break; // Ash
+        case 30: r = 212; g = 146; b = 46;  break; // Resin
+        case 31: r = 216; g = 178; b = 86;  break; // OreVein
+        default: r = 215; g = 48;  b = 178; break; // Missing/unavailable sentinel
+    }
+}
 
 static uint32_t pack_rgba(int r, int g, int b) {
     r = std::clamp(r, 0, 255);
@@ -206,11 +250,16 @@ Java_com_shamelessabyss_eidolith_horizonlab_HorizonLabNative_renderVulkanFrame(
 
     EidolithHorizonViewHeaderV2 hdr{};
     const size_t cell_bytes = size_t(width) * size_t(height) * 4;
-    std::vector<uint8_t> cells(cell_bytes, 255);
-    int32_t rc = eidolith_horizon_v2_acquire_view(h, rect, &hdr, cells.data(), cells.size());
+    const size_t px_count = size_t(width) * size_t(height);
+    std::lock_guard<std::mutex> scratch_lk(g_scratch_mu);
+    if (g_cells_buf.size() < cell_bytes) g_cells_buf.resize(cell_bytes);
+    if (g_rgba_buf.size() < px_count) g_rgba_buf.resize(px_count);
+    std::fill_n(g_cells_buf.data(), cell_bytes, uint8_t(255));
+    int32_t rc = eidolith_horizon_v2_acquire_view(h, rect, &hdr, g_cells_buf.data(), cell_bytes);
     if (rc != EIDOLITH_HORIZON_V2_OK) return rc;
 
-    std::vector<uint32_t> rgba(size_t(width) * size_t(height));
+    auto& cells = g_cells_buf;
+    auto& rgba = g_rgba_buf;
     for (int32_t y = 0; y < height; ++y) {
         int32_t wy = top + y;
         for (int32_t x = 0; x < width; ++x) {
@@ -380,6 +429,96 @@ Java_com_shamelessabyss_eidolith_horizonlab_HorizonLabNative_cosmoExplainCell(
         x, y, c.matter, c.family, c.void_kind, c.habitat,
         c.surface_y, c.fault_offset_y, c.heat, c.moisture, c.on_shell_band, c.inside_reservoir);
     return env->NewStringUTF(buf);
+}
+
+JNIEXPORT jlong JNICALL
+Java_com_shamelessabyss_eidolith_horizonlab_HorizonLabNative_cosmoOpenSession(
+    JNIEnv*, jclass, jlong seed, jint sizeIndex, jint modifiers, jint worldTag) {
+    EidolithCosmoDescV4 desc{};
+    desc.struct_size = sizeof(desc);
+    desc.abi_version = EIDOLITH_COSMO_V4_ABI_VERSION;
+    desc.size_index = static_cast<uint32_t>(std::clamp(int(sizeIndex), 0, 6));
+    desc.modifiers = static_cast<uint32_t>(modifiers & 0xF);
+    desc.seed = static_cast<int64_t>(seed);
+    desc.world_id[0] = 0xC0;
+    desc.world_id[1] = 0x5A;
+    desc.world_id[15] = static_cast<uint8_t>((worldTag & 0xFF) == 0 ? 1 : (worldTag & 0xFF));
+    EidolithCosmoSessionV4* s = nullptr;
+    if (eidolith_cosmo_v4_open(&desc, &s) != EIDOLITH_COSMO_OK) return 0;
+    return reinterpret_cast<jlong>(s);
+}
+
+JNIEXPORT jint JNICALL
+Java_com_shamelessabyss_eidolith_horizonlab_HorizonLabNative_cosmoCloseSession(
+    JNIEnv*, jclass, jlong handle) {
+    if (handle == 0) return EIDOLITH_COSMO_ERR_INVALID_INPUT;
+    return eidolith_cosmo_v4_close(reinterpret_cast<EidolithCosmoSessionV4*>(handle));
+}
+
+JNIEXPORT jint JNICALL
+Java_com_shamelessabyss_eidolith_horizonlab_HorizonLabNative_cosmoEditTile(
+    JNIEnv*, jclass, jlong handle, jint x, jint y, jint cosmoMatter) {
+    if (handle == 0) return EIDOLITH_COSMO_ERR_INVALID_INPUT;
+    return eidolith_cosmo_v4_edit_tile(
+        reinterpret_cast<EidolithCosmoSessionV4*>(handle), x, y, static_cast<uint8_t>(cosmoMatter & 0xFF));
+}
+
+JNIEXPORT jint JNICALL
+Java_com_shamelessabyss_eidolith_horizonlab_HorizonLabNative_cosmoSaveEhs2(
+    JNIEnv* env, jclass, jlong handle, jstring dir) {
+    if (handle == 0 || !dir) return EIDOLITH_COSMO_ERR_INVALID_INPUT;
+    std::string p = to_string(env, dir);
+    return eidolith_cosmo_v4_save_ehs2(reinterpret_cast<EidolithCosmoSessionV4*>(handle), p.c_str());
+}
+
+JNIEXPORT jint JNICALL
+Java_com_shamelessabyss_eidolith_horizonlab_HorizonLabNative_cosmoLoadEhs2(
+    JNIEnv* env, jclass, jlong handle, jstring dir) {
+    if (handle == 0 || !dir) return EIDOLITH_COSMO_ERR_INVALID_INPUT;
+    std::string p = to_string(env, dir);
+    return eidolith_cosmo_v4_load_ehs2(reinterpret_cast<EidolithCosmoSessionV4*>(handle), p.c_str());
+}
+
+// Renders ALL 32 native CosmoMatter IDs (0..=31) directly with zero per-frame heap alloc!
+JNIEXPORT jint JNICALL
+Java_com_shamelessabyss_eidolith_horizonlab_HorizonLabNative_renderCosmoVulkanFrame(
+    JNIEnv*, jclass, jlong cosmoHandle, jint left, jint top, jint width, jint height,
+    jboolean showBoundaries, jint cursorX, jint cursorY) {
+    if (cosmoHandle == 0 || width <= 0 || height <= 0) return EIDOLITH_COSMO_ERR_INVALID_INPUT;
+    auto* s = reinterpret_cast<EidolithCosmoSessionV4*>(cosmoHandle);
+    const size_t px_count = size_t(width) * size_t(height);
+    std::lock_guard<std::mutex> scratch_lk(g_scratch_mu);
+    if (g_cosmo_mat_buf.size() < px_count) g_cosmo_mat_buf.resize(px_count);
+    if (g_rgba_buf.size() < px_count) g_rgba_buf.resize(px_count);
+    int32_t rc = eidolith_cosmo_v4_sample_rect_matter(
+        s, left, top, uint32_t(width), uint32_t(height), g_cosmo_mat_buf.data(), px_count);
+    if (rc != EIDOLITH_COSMO_OK) return rc;
+
+    for (int32_t y = 0; y < height; ++y) {
+        int32_t wy = top + y;
+        for (int32_t x = 0; x < width; ++x) {
+            int32_t wx = left + x;
+            size_t i = size_t(y) * size_t(width) + size_t(x);
+            uint8_t m = g_cosmo_mat_buf[i];
+            int r = 0, g = 0, b = 0;
+            color_for_cosmo_matter(m, wx, wy, r, g, b);
+            // Contact highlight along exposed surface ledge
+            if (y > 0 && m >= 3 && m <= 31 && g_cosmo_mat_buf[i - size_t(width)] == 0) {
+                r = std::min(255, r + 28);
+                g = std::min(255, g + 26);
+                b = std::min(255, b + 20);
+            }
+            if (showBoundaries) {
+                auto fmod = [](int a, int mod) { int v = a % mod; return v < 0 ? v + mod : v; };
+                if (fmod(wx, 256) == 0 || fmod(wy, 256) == 0) { r = 248; g = 204; b = 68; }
+                else if (fmod(wx, 32) == 0 || fmod(wy, 32) == 0) { r = (r * 3 + 72) / 4; g = (g * 3 + 186) / 4; b = (b * 3 + 224) / 4; }
+            }
+            if (wx == cursorX && wy == cursorY) { r = 255; g = 90; b = 90; }
+            g_rgba_buf[i] = pack_rgba(r, g, b);
+        }
+    }
+    std::lock_guard<std::mutex> lock(g_vk_mu);
+    return g_vk.presentRgba(g_rgba_buf.data(), width, height) ? static_cast<jint>(px_count) : -1;
 }
 
 } // extern "C"

@@ -44,7 +44,22 @@ object HorizonLabNative {
     external fun queryStats(handle: Long): LongArray
     external fun queryVulkanDevice(): String
 
-    // Opt-in Cosmogenesis v4 inspection & bench entry points
+    // Opt-in Cosmogenesis v4 inspection, persistent EHS2 session & 32-material render path
+    external fun cosmoOpenSession(seed: Long, sizeIndex: Int, modifiers: Int, worldTag: Int): Long
+    external fun cosmoCloseSession(handle: Long): Int
+    external fun cosmoEditTile(handle: Long, x: Int, y: Int, cosmoMatter: Int): Int
+    external fun cosmoSaveEhs2(handle: Long, dir: String): Int
+    external fun cosmoLoadEhs2(handle: Long, dir: String): Int
+    external fun renderCosmoVulkanFrame(
+        cosmoHandle: Long,
+        left: Int,
+        top: Int,
+        width: Int,
+        height: Int,
+        showBoundaries: Boolean,
+        cursorX: Int,
+        cursorY: Int
+    ): Int
     external fun cosmoInspectSummary(seed: Long, sizeIndex: Int, modifiers: Int, worldTag: Int): String
     external fun cosmoExplainCell(seed: Long, sizeIndex: Int, modifiers: Int, x: Int, y: Int): String
 }

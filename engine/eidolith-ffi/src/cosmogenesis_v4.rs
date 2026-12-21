@@ -92,6 +92,8 @@ fn guard(f: impl FnOnce() -> i32) -> i32 {
     catch_unwind(AssertUnwindSafe(f)).unwrap_or(COSMO_ERR_PANIC)
 }
 
+/// # Safety
+/// `desc` and `out_session` must be valid non-null aligned pointers for the call duration.
 #[no_mangle]
 pub unsafe extern "C" fn eidolith_cosmo_v4_open(
     desc: *const EidolithCosmoDescV4,
@@ -131,6 +133,8 @@ pub unsafe extern "C" fn eidolith_cosmo_v4_open(
     }) }
 }
 
+/// # Safety
+/// `session` must be null or a live handle returned by `eidolith_cosmo_v4_open`, closed exactly once.
 #[no_mangle]
 pub unsafe extern "C" fn eidolith_cosmo_v4_close(session: *mut EidolithCosmoSessionV4) -> i32 {
     unsafe { guard(|| {
@@ -142,6 +146,8 @@ pub unsafe extern "C" fn eidolith_cosmo_v4_close(session: *mut EidolithCosmoSess
     }) }
 }
 
+/// # Safety
+/// `session` and `out_summary` must be valid aligned pointers with single-owner thread access.
 #[no_mangle]
 pub unsafe extern "C" fn eidolith_cosmo_v4_plan_summary(
     session: *const EidolithCosmoSessionV4,
@@ -174,6 +180,8 @@ pub unsafe extern "C" fn eidolith_cosmo_v4_plan_summary(
     }) }
 }
 
+/// # Safety
+/// `session` and `out_cell` must be valid aligned pointers with single-owner thread access.
 #[no_mangle]
 pub unsafe extern "C" fn eidolith_cosmo_v4_sample_cell(
     session: *const EidolithCosmoSessionV4,
@@ -207,6 +215,8 @@ pub unsafe extern "C" fn eidolith_cosmo_v4_sample_cell(
     }) }
 }
 
+/// # Safety
+/// `session` must be valid and `out_matter` must be writable for `out_cap` bytes without aliasing.
 #[no_mangle]
 pub unsafe extern "C" fn eidolith_cosmo_v4_sample_rect_matter(
     session: *const EidolithCosmoSessionV4,
@@ -245,6 +255,8 @@ pub unsafe extern "C" fn eidolith_cosmo_v4_sample_rect_matter(
     }) }
 }
 
+/// # Safety
+/// `session` must be a valid mutable handle accessed exclusively from its owner thread.
 #[no_mangle]
 pub unsafe extern "C" fn eidolith_cosmo_v4_edit_tile(
     session: *mut EidolithCosmoSessionV4,
@@ -273,6 +285,8 @@ pub unsafe extern "C" fn eidolith_cosmo_v4_edit_tile(
     }) }
 }
 
+/// # Safety
+/// `session` must be valid; any non-null output pointers must be aligned and writable.
 #[no_mangle]
 pub unsafe extern "C" fn eidolith_cosmo_v4_sim_step(
     session: *mut EidolithCosmoSessionV4,
@@ -307,6 +321,8 @@ pub unsafe extern "C" fn eidolith_cosmo_v4_sim_step(
     }) }
 }
 
+/// # Safety
+/// `session` must be valid and `dir_utf8` must be a valid NUL-terminated UTF-8 C string.
 #[no_mangle]
 pub unsafe extern "C" fn eidolith_cosmo_v4_save_ehs2(
     session: *const EidolithCosmoSessionV4,
@@ -334,6 +350,8 @@ pub unsafe extern "C" fn eidolith_cosmo_v4_save_ehs2(
     }) }
 }
 
+/// # Safety
+/// `session` must be valid and `dir_utf8` must be a valid NUL-terminated UTF-8 C string.
 #[no_mangle]
 pub unsafe extern "C" fn eidolith_cosmo_v4_load_ehs2(
     session: *mut EidolithCosmoSessionV4,
@@ -363,6 +381,8 @@ pub unsafe extern "C" fn eidolith_cosmo_v4_load_ehs2(
     }) }
 }
 
+/// # Safety
+/// `session` and `out_digest` must be valid; `out_halo_radius` may be null.
 #[no_mangle]
 pub unsafe extern "C" fn eidolith_cosmo_v4_pass_digest(
     session: *const EidolithCosmoSessionV4,
