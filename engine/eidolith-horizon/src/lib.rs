@@ -11,6 +11,7 @@ pub mod budget;
 pub mod cache;
 pub mod codec;
 pub mod coords;
+pub mod cosmo_store;
 pub mod error;
 pub mod migrate;
 pub mod runtime;

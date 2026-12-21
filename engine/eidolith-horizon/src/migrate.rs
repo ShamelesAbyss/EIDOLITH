@@ -453,6 +453,15 @@ pub(crate) fn base_matter(world: WorldKey, profile: Profile, x: i32, y: i32) -> 
         }
         .cell(x, y),
         Profile::Continental => eidolith::worldforge::terrain::TerrainProfile::new(world).cell(x, y),
+        Profile::Cosmogenesis => {
+            let desc = eidolith::worldforge::cosmogenesis::descriptor_from_key(world);
+            if desc.contains(x, y) {
+                let plan = eidolith::worldforge::cosmogenesis::WorldPlan::build(desc);
+                Some(eidolith::worldforge::cosmogenesis::pipeline::sample_legacy_cell(&plan, x, y))
+            } else {
+                None
+            }
+        }
     };
     cell.map(|c| c.matter).ok_or(HorizonError::InvalidCoords)
 }

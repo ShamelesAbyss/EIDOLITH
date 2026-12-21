@@ -332,6 +332,11 @@ fn run_job(receipt: JobReceipt, cancel_flag: &AtomicBool) -> PreparedResult {
             .generate(receipt.chunk)
         }),
         Profile::Continental => TerrainProfile::new(receipt.world).generate(receipt.chunk),
+        Profile::Cosmogenesis => {
+            let desc = eidolith::worldforge::cosmogenesis::descriptor_from_key(receipt.world);
+            let plan = eidolith::worldforge::cosmogenesis::WorldPlan::build(desc);
+            eidolith::worldforge::cosmogenesis::generate_chunk(&plan, receipt.chunk)
+        }
     };
     if cancel_flag.load(Ordering::Acquire) {
         return PreparedResult {

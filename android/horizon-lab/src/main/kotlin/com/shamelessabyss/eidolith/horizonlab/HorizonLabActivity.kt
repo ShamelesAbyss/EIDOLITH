@@ -45,7 +45,9 @@ class HorizonLabActivity : Activity(), SurfaceHolder.Callback {
     private val stressCancel = AtomicBoolean(false)
     private var renderThread: Thread? = null
 
+    private val handleLock = Any()
     @Volatile private var handle: Long = 0L
+    @Volatile private var activeScreen: String = "EXPEDITION"
     @Volatile private var centerX: Int = 0
     @Volatile private var centerY: Int = 1280
     @Volatile private var zoomWidth: Int = 128
@@ -99,15 +101,21 @@ class HorizonLabActivity : Activity(), SurfaceHolder.Callback {
             budgetMiB = savedInstanceState.getInt("bud", 32)
         }
 
+        // Proper Android 15+ edge-to-edge inset handling (fixes clock/battery overlapping title & STOP).
+        if (Build.VERSION.SDK_INT >= 30) {
+            window.setDecorFitsSystemWindows(false)
+        }
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(Color.rgb(12, 16, 26))
-            fitsSystemWindows = true
         }
-        // Explicitly inset for status bar, camera cutout, and gesture navigation pill
         root.setOnApplyWindowInsetsListener { v, insets ->
             if (Build.VERSION.SDK_INT >= 30) {
-                val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+                val bars = insets.getInsets(
+                    WindowInsets.Type.systemBars()
+                        or WindowInsets.Type.displayCutout()
+                        or WindowInsets.Type.ime()
+                )
                 v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
                 WindowInsets.CONSUMED
             } else {
@@ -116,6 +124,7 @@ class HorizonLabActivity : Activity(), SurfaceHolder.Callback {
                 insets
             }
         }
+        root.requestApplyInsets()
 
         // Top bar: status + immediately discoverable Export JSON/TXT + Emergency STOP
         val topBar = LinearLayout(this).apply {
@@ -128,7 +137,7 @@ class HorizonLabActivity : Activity(), SurfaceHolder.Callback {
             setTextColor(Color.rgb(220, 232, 250))
             textSize = 11.5f
             typeface = Typeface.MONOSPACE
-            text = "EIDOLITH Horizon Lab • v0.2.1"
+            text = "EIDOLITH Horizon Lab • VI (vc5)"
         }
         val jsonTopBtn = Button(this).apply {
             text = "JSON"
