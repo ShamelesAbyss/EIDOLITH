@@ -44,8 +44,8 @@ android {
         applicationId = "com.shamelessabyss.eidolith.horizonlab"
         minSdk = 26
         targetSdk = 35
-        versionCode = 3
-        versionName = "0.2.1-v0.1.0-release"
+        versionCode = 4
+        versionName = "0.2.2-rotation-hotfix"
         ndk { abiFilters += abi }
         externalNativeBuild {
             cmake {
@@ -61,7 +61,7 @@ android {
         getByName("release") {
             isMinifyEnabled = false
             isShrinkResources = false
-            signingConfig = signingConfigs.findByName("qa") ?: signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.findByName("qa")
         }
     }
 
