@@ -43,4 +43,8 @@ object HorizonLabNative {
 
     external fun queryStats(handle: Long): LongArray
     external fun queryVulkanDevice(): String
+
+    // Opt-in Cosmogenesis v4 inspection & bench entry points
+    external fun cosmoInspectSummary(seed: Long, sizeIndex: Int, modifiers: Int, worldTag: Int): String
+    external fun cosmoExplainCell(seed: Long, sizeIndex: Int, modifiers: Int, x: Int, y: Int): String
 }

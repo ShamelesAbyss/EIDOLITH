@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Full JNI bridge exposing EIDOLITH Horizon v2 + Direct Vulkan surface presenter.
 #include "eidolith_horizon_v2.h"
+#include "eidolith_cosmogenesis_v4.h"
 #include "horizon_vk_surface.hpp"
 
 #include <android/native_window_jni.h>
@@ -311,6 +312,74 @@ Java_com_shamelessabyss_eidolith_horizonlab_HorizonLabNative_queryVulkanDevice(
     std::string info = g_vk.deviceName();
     if (!g_vk.lastError().empty()) info += " [err: " + g_vk.lastError() + "]";
     return env->NewStringUTF(info.c_str());
+}
+
+// Opt-in Cosmogenesis v4 JNI entry points (used by Pass Inspector, Matter Bench, Create).
+JNIEXPORT jstring JNICALL
+Java_com_shamelessabyss_eidolith_horizonlab_HorizonLabNative_cosmoInspectSummary(
+    JNIEnv* env, jclass, jlong seed, jint sizeIndex, jint modifiers, jint worldTag) {
+    EidolithCosmoDescV4 desc{};
+    desc.struct_size = sizeof(desc);
+    desc.abi_version = EIDOLITH_COSMO_V4_ABI_VERSION;
+    desc.size_index = static_cast<uint32_t>(std::clamp(int(sizeIndex), 0, 6));
+    desc.modifiers = static_cast<uint32_t>(modifiers & 0xF);
+    desc.seed = static_cast<int64_t>(seed);
+    desc.world_id[0] = 0xC0;
+    desc.world_id[1] = 0x5A;
+    desc.world_id[15] = static_cast<uint8_t>((worldTag & 0xFF) == 0 ? 1 : (worldTag & 0xFF));
+
+    EidolithCosmoSessionV4* s = nullptr;
+    if (eidolith_cosmo_v4_open(&desc, &s) != EIDOLITH_COSMO_OK || !s) {
+        return env->NewStringUTF("COSMO_OPEN_FAILED");
+    }
+    EidolithCosmoPlanSummaryV4 sum{};
+    eidolith_cosmo_v4_plan_summary(s, &sum);
+    uint64_t dig = 0;
+    uint32_t halo = 0;
+    eidolith_cosmo_v4_pass_digest(s, sum.spawn_x, sum.spawn_y, 34, &dig, &halo);
+    uint64_t sim_tick = 0;
+    uint32_t moves = 0, reacts = 0;
+    eidolith_cosmo_v4_edit_tile(s, sum.spawn_x, sum.spawn_y + 2, 7 /* Sand */);
+    eidolith_cosmo_v4_sim_step(s, 2, &sim_tick, &moves, &reacts);
+    eidolith_cosmo_v4_close(s);
+
+    char buf[256];
+    std::snprintf(buf, sizeof(buf),
+        "Cosmogenesis %dx%d sea=%d spawn=(%d,%d) faults=%u res=%u tunnels=%u struct=%u/%u plan=%uB pass35=%08llx simMoves=%u",
+        sum.width, sum.height, sum.sea_y, sum.spawn_x, sum.spawn_y,
+        sum.fault_count, sum.reservoir_count, sum.tunnel_count,
+        sum.structures_accepted, sum.structures_rejected, sum.plan_bytes,
+        (unsigned long long)(dig & 0xFFFFFFFFULL), moves);
+    return env->NewStringUTF(buf);
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_shamelessabyss_eidolith_horizonlab_HorizonLabNative_cosmoExplainCell(
+    JNIEnv* env, jclass, jlong seed, jint sizeIndex, jint modifiers, jint x, jint y) {
+    EidolithCosmoDescV4 desc{};
+    desc.struct_size = sizeof(desc);
+    desc.abi_version = EIDOLITH_COSMO_V4_ABI_VERSION;
+    desc.size_index = static_cast<uint32_t>(std::clamp(int(sizeIndex), 0, 6));
+    desc.modifiers = static_cast<uint32_t>(modifiers & 0xF);
+    desc.seed = static_cast<int64_t>(seed);
+    desc.world_id[0] = 0xC0;
+    desc.world_id[15] = 0x01;
+    EidolithCosmoSessionV4* s = nullptr;
+    if (eidolith_cosmo_v4_open(&desc, &s) != EIDOLITH_COSMO_OK || !s) {
+        return env->NewStringUTF("OUT_OF_BOUNDS");
+    }
+    EidolithCosmoCellV4 c{};
+    int32_t rc = eidolith_cosmo_v4_sample_cell(s, x, y, &c);
+    eidolith_cosmo_v4_close(s);
+    if (rc != EIDOLITH_COSMO_OK) {
+        return env->NewStringUTF("OUT_OF_BOUNDS");
+    }
+    char buf[192];
+    std::snprintf(buf, sizeof(buf),
+        "(%d,%d) mat=%u fam=%u void=%u hab=%u surf=%d faultOff=%d heat=%u moist=%u shell=%u res=%u",
+        x, y, c.matter, c.family, c.void_kind, c.habitat,
+        c.surface_y, c.fault_offset_y, c.heat, c.moisture, c.on_shell_band, c.inside_reservoir);
+    return env->NewStringUTF(buf);
 }
 
 } // extern "C"

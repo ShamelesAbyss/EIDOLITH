@@ -1,4 +1,4 @@
-//! Cold-process **Verify 1M** integration tests & `EHS2` fault-injection suite.
+//! Full `EHS2` fault-injection, crash recovery, downgrade guard, and lock test matrix.
 
 use eidolith::genesis::Size;
 use eidolith::worldforge::cosmogenesis::descriptor::{ModifierFlags, WorldDescriptor};
@@ -54,11 +54,48 @@ fn ehs2_atomic_commit_midfall_body_pending_transfer_and_crash_safety() {
     assert!(loaded.applied_transfer_ids.contains(&98));
     assert_eq!(loaded.bodies[0].vel_y_q8, 128);
 
-    // Corrupt blob detection
+    // 1. Corrupt blob CRC detection
     let mut corrupt = s1.encode().unwrap();
     let mid = corrupt.len() / 2;
     corrupt[mid] ^= 0xFF;
     assert!(CosmoWorldState::decode(&corrupt).is_err());
+
+    // 2. Truncated blob rejection
+    let trunc = &s1.encode().unwrap()[..20];
+    assert!(CosmoWorldState::decode(trunc).is_err());
+
+    // 3. Unsupported version rejection
+    let mut bad_ver = s1.encode().unwrap();
+    bad_ver[4] = 99;
+    assert!(CosmoWorldState::decode(&bad_ver).is_err());
+
+    // 4. Foreign magic rejection
+    let mut bad_magic = s1.encode().unwrap();
+    bad_magic[0] = b'X';
+    assert!(CosmoWorldState::decode(&bad_magic).is_err());
+
+    // 5. Trailing garbage byte rejection
+    let mut trailing = s1.encode().unwrap();
+    trailing.push(0xAB);
+    assert!(CosmoWorldState::decode(&trailing).is_err());
+
+    // 6. Legacy-only state (only Matter 0..=10, no bodies/transfers) MAY export to EHS1.
+    let mut legacy_ok = CosmoWorldState::new(desc, [0xA2; 16]);
+    legacy_ok.tile_edits.insert((0, 1280), CosmoMatter::Stone as u8);
+    assert!(legacy_ok.can_export_legacy_ehs1());
+
+    // 7. Reverted-to-baseline tile still keeps provenance tag after commit & reopen!
+    let mut rev3 = s1.clone();
+    rev3.revision = 3;
+    rev3.tile_edits.remove(&(-1, 1280));
+    store.commit(&rev3).unwrap();
+    let reloaded3 = store.load_current().unwrap();
+    assert!(!reloaded3.tile_edits.contains_key(&(-1, 1280)));
+    assert_eq!(reloaded3.provenance_tags.get(&(5, 1280)), Some(&0xCAFE_BABE));
+
+    // 8. Missing active root blob must error cleanly instead of inventing air!
+    fs::remove_file(dir.join("roots").join("ec2_0000000000000003.ehc2")).unwrap();
+    assert!(store.load_current().is_err());
 
     let _ = fs::remove_dir_all(&dir);
 }
