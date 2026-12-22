@@ -1,0 +1,10 @@
+[package]
+name = "eidolith-cosmogenesis-3d"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.70"
+description = "Optional standalone 3D feasibility proof reusing EIDOLITH Cosmogenesis descriptor & address rules (zero weight on Android 2D consumers)"
+license = "Apache-2.0"
+
+[dependencies]
+eidolith = { path = "../eidolith" }

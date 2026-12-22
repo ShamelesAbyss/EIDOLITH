@@ -66,8 +66,9 @@ struct HorizonVkSurface::Impl {
     VkCommandPool cmd_pool = VK_NULL_HANDLE;
     VkCommandBuffer cmd_buf = VK_NULL_HANDLE;
     VkSemaphore sem_acquired = VK_NULL_HANDLE;
-    VkSemaphore sem_done = VK_NULL_HANDLE;
+    std::vector<VkSemaphore> sem_done_per_image; // Khronos swapchain semaphore reuse fix
     VkFence fence = VK_NULL_HANDLE;
+    bool fence_in_flight = false; // Prevents deadlock if vkQueueSubmit fails after vkResetFences!
     VkQueryPool query_pool = VK_NULL_HANDLE;
     bool query_pending = false;
 
@@ -207,12 +208,12 @@ struct HorizonVkSurface::Impl {
         VkSemaphoreCreateInfo sci{};
         sci.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
         vkCreateSemaphore(device, &sci, nullptr, &sem_acquired);
-        vkCreateSemaphore(device, &sci, nullptr, &sem_done);
 
         VkFenceCreateInfo fci{};
         fci.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
         fci.flags = VK_FENCE_CREATE_SIGNALED_BIT;
         vkCreateFence(device, &fci, nullptr, &fence);
+        fence_in_flight = false;
 
         if (timestamp_supported) {
             VkQueryPoolCreateInfo qpci{};
@@ -292,9 +293,14 @@ struct HorizonVkSurface::Impl {
     void destroySwapchain() {
         if (device && swapchain) {
             vkDeviceWaitIdle(device);
+            for (VkSemaphore s : sem_done_per_image) {
+                if (s) vkDestroySemaphore(device, s, nullptr);
+            }
+            sem_done_per_image.clear();
             vkDestroySwapchainKHR(device, swapchain, nullptr);
             swapchain = VK_NULL_HANDLE;
             swap_images.clear();
+            fence_in_flight = false;
         }
     }
 
@@ -374,7 +380,12 @@ struct HorizonVkSurface::Impl {
         VkResult r = vkCreateSwapchainKHR(device, &sci, nullptr, &next);
         if (old) {
             vkDeviceWaitIdle(device);
+            for (VkSemaphore s : sem_done_per_image) {
+                if (s) vkDestroySemaphore(device, s, nullptr);
+            }
+            sem_done_per_image.clear();
             vkDestroySwapchainKHR(device, old, nullptr);
+            fence_in_flight = false;
         }
         if (r != VK_SUCCESS) {
             last_error = "vkCreateSwapchainKHR failed: " + std::to_string(r);
@@ -388,6 +399,12 @@ struct HorizonVkSurface::Impl {
         vkGetSwapchainImagesKHR(device, swapchain, &sc_count, nullptr);
         swap_images.resize(sc_count);
         vkGetSwapchainImagesKHR(device, swapchain, &sc_count, swap_images.data());
+        sem_done_per_image.resize(sc_count, VK_NULL_HANDLE);
+        VkSemaphoreCreateInfo semci{};
+        semci.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
+        for (uint32_t i = 0; i < sc_count; ++i) {
+            vkCreateSemaphore(device, &semci, nullptr, &sem_done_per_image[i]);
+        }
         swapchain_generation++;
         if (swapchain_generation > 1) swapchain_recreations++;
         need_recreate = false;
@@ -434,7 +451,10 @@ struct HorizonVkSurface::Impl {
         if (device) {
             if (query_pool) vkDestroyQueryPool(device, query_pool, nullptr);
             if (fence) vkDestroyFence(device, fence, nullptr);
-            if (sem_done) vkDestroySemaphore(device, sem_done, nullptr);
+            for (VkSemaphore s : sem_done_per_image) {
+                if (s) vkDestroySemaphore(device, s, nullptr);
+            }
+            sem_done_per_image.clear();
             if (sem_acquired) vkDestroySemaphore(device, sem_acquired, nullptr);
             if (cmd_pool) vkDestroyCommandPool(device, cmd_pool, nullptr);
             vkDestroyDevice(device, nullptr);
@@ -497,7 +517,14 @@ bool HorizonVkSurface::presentRgba(const uint32_t* pixels, int32_t in_w, int32_t
     if (!impl_->ensureSource(up_w, up_h)) return false;
 
     const auto t0 = std::chrono::steady_clock::now();
-    vkWaitForFences(impl_->device, 1, &impl_->fence, VK_TRUE, UINT64_MAX);
+    if (impl_->fence_in_flight) {
+        VkResult wr = vkWaitForFences(impl_->device, 1, &impl_->fence, VK_TRUE, 250'000'000ULL);
+        if (wr != VK_SUCCESS) {
+            impl_->last_error = "vkWaitForFences timeout/err: " + std::to_string(wr);
+            return false;
+        }
+        impl_->fence_in_flight = false;
+    }
 
     if (impl_->query_pending && impl_->query_pool != VK_NULL_HANDLE) {
         uint64_t ts[2] = {0, 0};
@@ -582,6 +609,11 @@ bool HorizonVkSurface::presentRgba(const uint32_t* pixels, int32_t in_w, int32_t
 
     vkEndCommandBuffer(impl_->cmd_buf);
 
+    VkSemaphore done_sem = (img_idx < impl_->sem_done_per_image.size())
+        ? impl_->sem_done_per_image[img_idx]
+        : VK_NULL_HANDLE;
+    if (done_sem == VK_NULL_HANDLE) return false;
+
     VkPipelineStageFlags wait_stage = VK_PIPELINE_STAGE_TRANSFER_BIT;
     VkSubmitInfo si{};
     si.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
@@ -591,16 +623,20 @@ bool HorizonVkSurface::presentRgba(const uint32_t* pixels, int32_t in_w, int32_t
     si.commandBufferCount = 1;
     si.pCommandBuffers = &impl_->cmd_buf;
     si.signalSemaphoreCount = 1;
-    si.pSignalSemaphores = &impl_->sem_done;
-    if (vkQueueSubmit(impl_->queue, 1, &si, impl_->fence) != VK_SUCCESS) {
-        impl_->last_error = "vkQueueSubmit failed";
+    si.pSignalSemaphores = &done_sem;
+    VkResult sr = vkQueueSubmit(impl_->queue, 1, &si, impl_->fence);
+    if (sr != VK_SUCCESS) {
+        // Restore fence signaled state so next frame never deadlocks!
+        impl_->fence_in_flight = false;
+        impl_->last_error = "vkQueueSubmit failed: " + std::to_string(sr);
         return false;
     }
+    impl_->fence_in_flight = true;
 
     VkPresentInfoKHR pi{};
     pi.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;
     pi.waitSemaphoreCount = 1;
-    pi.pWaitSemaphores = &impl_->sem_done;
+    pi.pWaitSemaphores = &done_sem;
     pi.swapchainCount = 1;
     pi.pSwapchains = &impl_->swapchain;
     pi.pImageIndices = &img_idx;

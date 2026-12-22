@@ -3,6 +3,7 @@
 use crate::chunk::{Chunk, Viewport, CHUNK_SIDE};
 use crate::genesis::{self, stream::Stream, Cell, Habitat, Matter, Size};
 
+pub mod cosmogenesis;
 pub mod discovery;
 pub mod population;
 pub mod region_store;
@@ -17,12 +18,14 @@ pub const GENERATOR_VERSION: u16 = 1;
 pub enum Profile {
     Classic = GENERATOR_VERSION,
     Continental = 2,
+    /// Opt-in WorldForge VI: Cosmogenesis (never silently upgrades Classic/Continental).
+    Cosmogenesis = 3,
 }
 
 impl Profile {
     fn terrain(self, key: WorldKey) -> Option<terrain::TerrainProfile> {
         match self {
-            Self::Classic => None,
+            Self::Classic | Self::Cosmogenesis => None,
             Self::Continental => Some(terrain::TerrainProfile::new(key)),
         }
     }

@@ -10,6 +10,7 @@ license = "Apache-2.0"
 default = []
 vesperwake-adapter = ["eidolith/vesperwake-adapter"]
 horizon-v2 = ["dep:eidolith-horizon"]
+cosmogenesis-v4 = ["dep:eidolith-horizon"]
 
 [lib]
 crate-type = ["staticlib"]

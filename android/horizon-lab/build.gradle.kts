@@ -44,8 +44,8 @@ android {
         applicationId = "com.shamelessabyss.eidolith.horizonlab"
         minSdk = 26
         targetSdk = 35
-        versionCode = 4
-        versionName = "0.2.2-rotation-hotfix"
+        versionCode = 5
+        versionName = "0.3.0-cosmogenesis"
         ndk { abiFilters += abi }
         externalNativeBuild {
             cmake {

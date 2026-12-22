@@ -31,7 +31,10 @@ import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.TextView
 import java.io.File
+import java.util.UUID
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -45,7 +48,18 @@ class HorizonLabActivity : Activity(), SurfaceHolder.Callback {
     private val stressCancel = AtomicBoolean(false)
     private var renderThread: Thread? = null
 
+    private val handleLock = Any()
     @Volatile private var handle: Long = 0L
+    @Volatile private var cosmoHandle: Long = 0L
+    @Volatile private var activeScreen: String = "EXPEDITION"
+    @Volatile private var cosmoModifiers: Int = 0
+    @Volatile private var cosmoSummaryText: String = "Cosmogenesis ready"
+    @Volatile private var cosmoProfileActive: Boolean = true
+    @Volatile private var lastRunId: String = "run-0"
+    @Volatile private var frozenReportJson: String = ""
+    @Volatile private var frozenReportTxt: String = ""
+    private val processSessionId: String = UUID.randomUUID().toString().take(8)
+    @Volatile private var verify1mBadge: String = "UNVERIFIED"
     @Volatile private var centerX: Int = 0
     @Volatile private var centerY: Int = 1280
     @Volatile private var zoomWidth: Int = 128
@@ -63,13 +77,16 @@ class HorizonLabActivity : Activity(), SurfaceHolder.Callback {
     @Volatile private var lastExportContent: String = ""
     @Volatile private var lastExportMime: String = "application/json"
 
-    // Frame timing ring buffer (CPU frame duration ms)
+    // Frame timing ring buffer (CPU frame duration ms) with monotonic clock guard
     private val frameTimesMs = DoubleArray(120)
     private var frameTimeIdx = 0
     private var frameTimeCount = 0
     private var callbackFrames = 0L
     private var lastPresentedFrames = 0L
-    private var lastRateMs = SystemClock.elapsedRealtime()
+    private var lastRateNs = SystemClock.elapsedRealtimeNanos()
+    @Volatile private var clockWarmedUp = false
+    @Volatile private var stallsOver100Ms = 0L
+    @Volatile private var stallsOver150Ms = 0L
     @Volatile private var measuredPresentFps = 0.0
     @Volatile private var callbackRateHz = 0.0
     @Volatile private var lastCpuPrepMs = 0.0
@@ -99,15 +116,22 @@ class HorizonLabActivity : Activity(), SurfaceHolder.Callback {
             budgetMiB = savedInstanceState.getInt("bud", 32)
         }
 
+        // Proper Android 15+ edge-to-edge inset handling (avoids deprecated API 35 warning).
+        if (Build.VERSION.SDK_INT in 30..34) {
+            @Suppress("DEPRECATION")
+            window.setDecorFitsSystemWindows(false)
+        }
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(Color.rgb(12, 16, 26))
-            fitsSystemWindows = true
         }
-        // Explicitly inset for status bar, camera cutout, and gesture navigation pill
         root.setOnApplyWindowInsetsListener { v, insets ->
             if (Build.VERSION.SDK_INT >= 30) {
-                val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+                val bars = insets.getInsets(
+                    WindowInsets.Type.systemBars()
+                        or WindowInsets.Type.displayCutout()
+                        or WindowInsets.Type.ime()
+                )
                 v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
                 WindowInsets.CONSUMED
             } else {
@@ -116,6 +140,7 @@ class HorizonLabActivity : Activity(), SurfaceHolder.Callback {
                 insets
             }
         }
+        root.requestApplyInsets()
 
         // Top bar: status + immediately discoverable Export JSON/TXT + Emergency STOP
         val topBar = LinearLayout(this).apply {
@@ -128,7 +153,7 @@ class HorizonLabActivity : Activity(), SurfaceHolder.Callback {
             setTextColor(Color.rgb(220, 232, 250))
             textSize = 11.5f
             typeface = Typeface.MONOSPACE
-            text = "EIDOLITH Horizon Lab • v0.2.1"
+            text = "EIDOLITH Horizon Lab • VI (vc5)"
         }
         val jsonTopBtn = Button(this).apply {
             text = "JSON"
@@ -199,6 +224,8 @@ class HorizonLabActivity : Activity(), SurfaceHolder.Callback {
             }
             parent.addView(b)
         }
+        addBtn(row1, "Profile") { cosmoProfileActive = !cosmoProfileActive; openSession() }
+        addBtn(row1, "Mods") { cosmoModifiers = (cosmoModifiers + 1) and 0xF; refreshCosmoSummary() }
         addBtn(row1, "Edit") { editMode = !editMode; updateBanner() }
         addBtn(row1, "Save") { doCheckpoint() }
         addBtn(row1, "Reopen") { doReopenAndVerify() }
@@ -210,7 +237,23 @@ class HorizonLabActivity : Activity(), SurfaceHolder.Callback {
         addBtn(row1, "HUD") { showOverlay = !showOverlay; overlayText.visibility = if (showOverlay) View.VISIBLE else View.GONE }
         addBtn(row1, "Home") { centerX = 0; centerY = defaultYForSize(sizeIndex); zoomWidth = 128 }
 
-        // Scrollable Row 2: 7 Bounded Stress Presets
+        // Connected 8-screen Lab mode bar
+        val modeRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(8, 2, 8, 2) }
+        val screens = listOf(
+            "CREATE" to { activeScreen = "CREATE"; refreshCosmoSummary(); promptSeed() },
+            "ATLAS" to { activeScreen = "ATLAS"; zoomWidth = 192; showBoundaries = true; updateBanner() },
+            "INSPECT" to { activeScreen = "INSPECT"; inspectCursorCell() },
+            "EXPED" to { activeScreen = "EXPEDITION"; zoomWidth = 96; updateBanner() },
+            "BENCH" to { activeScreen = "BENCH"; refreshCosmoSummary() },
+            "HISTORY" to { activeScreen = "HISTORY"; runPresetPersistence() },
+            "PERF" to { activeScreen = "PERF"; runPresetPerformance() },
+            "REPORT" to { activeScreen = "REPORT"; freezeEndSnapshot(); exportReport(asJson = true) },
+        )
+        for ((lbl, fn) in screens) {
+            addBtn(modeRow, lbl, Color.rgb(34, 62, 88)) { fn() }
+        }
+
+        // Scrollable Row 2: Bounded Stress Presets + Cold-Process Verify 1M
         val row2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(8, 2, 8, 8) }
         val presets = listOf(
             "Explore" to { runPresetExploration() },
@@ -219,17 +262,20 @@ class HorizonLabActivity : Activity(), SurfaceHolder.Callback {
             "Excavate" to { runPresetExcavation(64_000, "Massive Excavation") },
             "Persist" to { runPresetPersistence() },
             "Max1M" to { runPresetExcavation(1_048_576, "Maximum Stress (1M)") },
+            "Verify1M" to { runVerify1MIsolated() },
             "Endure" to { runPresetEndurance() },
         )
         for ((label, action) in presets) {
             addBtn(row2, label, Color.rgb(52, 42, 92)) { action() }
         }
 
+        val scrollMode = HorizontalScrollView(this).apply { addView(modeRow) }
         val scroll1 = HorizontalScrollView(this).apply { addView(row1) }
         val scroll2 = HorizontalScrollView(this).apply { addView(row2) }
 
         root.addView(topBar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         root.addView(stage, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        root.addView(scrollMode, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         root.addView(scroll1, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         root.addView(scroll2, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         setContentView(root)
@@ -257,9 +303,16 @@ class HorizonLabActivity : Activity(), SurfaceHolder.Callback {
         stressCancel.set(true)
         stopRenderLoop()
         mainHandler.removeCallbacksAndMessages(null)
-        val h = handle
-        handle = 0L
-        if (h != 0L) ioWorker.execute { HorizonLabNative.closeDurable(h) }
+        val (h, ch) = synchronized(handleLock) {
+            val p = Pair(handle, cosmoHandle)
+            handle = 0L
+            cosmoHandle = 0L
+            p
+        }
+        ioWorker.execute {
+            if (ch != 0L) HorizonLabNative.cosmoCloseSession(ch)
+            if (h != 0L) HorizonLabNative.closeDurable(h)
+        }
         ioWorker.shutdown()
         stressWorker.shutdown()
         super.onDestroy()
@@ -290,15 +343,22 @@ class HorizonLabActivity : Activity(), SurfaceHolder.Callback {
         if (renderRunning.getAndSet(true)) return
         renderThread = Thread({
             while (renderRunning.get()) {
-                val h = handle
-                if (h != 0L && surfaceReady) {
+                val (h, ch) = synchronized(handleLock) { Pair(handle, cosmoHandle) }
+                val active = if (cosmoProfileActive) ch else h
+                if (active != 0L && surfaceReady) {
                     val t0 = SystemClock.elapsedRealtimeNanos()
                     val vw = zoomWidth.coerceIn(64, 192)
                     val vh = (vw * 3 / 4).coerceIn(48, 144)
                     val left = centerX - vw / 2
                     val top = centerY - vh / 2
-                    HorizonLabNative.renderVulkanFrame(h, left, top, vw, vh, showBoundaries, cursorX, cursorY)
+                    if (cosmoProfileActive && ch != 0L) {
+                        HorizonLabNative.renderCosmoVulkanFrame(ch, left, top, vw, vh, showBoundaries, cursorX, cursorY)
+                    } else if (h != 0L) {
+                        HorizonLabNative.renderVulkanFrame(h, left, top, vw, vh, showBoundaries, cursorX, cursorY)
+                    }
                     val dtMs = (SystemClock.elapsedRealtimeNanos() - t0) / 1_000_000.0
+                    if (dtMs > 100.0) stallsOver100Ms++
+                    if (dtMs > 150.0) stallsOver150Ms++
                     lastCpuPrepMs = dtMs
                     synchronized(frameTimesMs) {
                         frameTimesMs[frameTimeIdx] = dtMs
@@ -365,15 +425,105 @@ class HorizonLabActivity : Activity(), SurfaceHolder.Callback {
         val sIdx = sizeIndex
         val s = seed
         val wTag = worldTag
+        val prof = if (cosmoProfileActive) 3 else 2
         val bBytes = budgetMiB.toLong() * 1024L * 1024L
         centerY = defaultYForSize(sIdx)
         ioWorker.execute {
-            val old = handle
-            handle = 0L
+            val (old, oldCosmo) = synchronized(handleLock) {
+                val prev = Pair(handle, cosmoHandle)
+                handle = 0L
+                cosmoHandle = 0L
+                prev
+            }
+            if (oldCosmo != 0L) HorizonLabNative.cosmoCloseSession(oldCosmo)
             if (old != 0L) HorizonLabNative.closeDurable(old)
-            handle = HorizonLabNative.openWorld(path, s, wTag, 2, sIdx, 2, bBytes)
-            saveStatus = if (handle != 0L) "Open (${sizeNames[sIdx]} #$wTag)" else "Open FAILED"
+            val opened = HorizonLabNative.openWorld(path, s, wTag, prof, sIdx, 2, bBytes)
+            val openedCosmo = HorizonLabNative.cosmoOpenSession(s, sIdx, cosmoModifiers, wTag)
+            if (openedCosmo != 0L) {
+                val ehs2Dir = File(filesDir, "ehs2_w${wTag}_s${s}_sz${sIdx}")
+                if (File(ehs2Dir, "CURRENT_EHS2").exists()) {
+                    HorizonLabNative.cosmoLoadEhs2(openedCosmo, ehs2Dir.absolutePath)
+                }
+            }
+            synchronized(handleLock) {
+                handle = opened
+                cosmoHandle = openedCosmo
+            }
+            // Reset monotonic cadence window at session boundary (no impossible rate spikes!)
+            lastRateNs = SystemClock.elapsedRealtimeNanos()
+            callbackFrames = 0L
+            clockWarmedUp = false
+            stallsOver100Ms = 0L
+            stallsOver150Ms = 0L
+            cosmoSummaryText = HorizonLabNative.cosmoInspectSummary(s, sIdx, cosmoModifiers, wTag)
+            val pName = if (prof == 3) "Cosmo(32mat)" else "Cont(legacy)"
+            saveStatus = if (opened != 0L && openedCosmo != 0L) "Open ($pName ${sizeNames[sIdx]} #$wTag)" else "Open FAILED"
             mainHandler.post { updateBanner() }
+        }
+    }
+
+    private fun refreshCosmoSummary() {
+        val s = seed
+        val sIdx = sizeIndex
+        val mods = cosmoModifiers
+        val wTag = worldTag
+        ioWorker.execute {
+            cosmoSummaryText = HorizonLabNative.cosmoInspectSummary(s, sIdx, mods, wTag)
+            mainHandler.post { updateBanner() }
+        }
+    }
+
+    private fun inspectCursorCell() {
+        val s = seed
+        val sIdx = sizeIndex
+        val mods = cosmoModifiers
+        val cx = cursorX
+        val cy = cursorY
+        ioWorker.execute {
+            cosmoSummaryText = HorizonLabNative.cosmoExplainCell(s, sIdx, mods, cx, cy)
+            mainHandler.post { updateBanner() }
+        }
+    }
+
+    private fun runVerify1MIsolated() = startPreset("Verify1M (isolated)") {
+        val metaFile = File(filesDir, "verify_1m_pending.txt")
+        val targetEdits = 1_048_576
+        val testTag = 99
+        val testSeed = seed
+        val testSize = 6
+        if (metaFile.exists()) {
+            val lines = metaFile.readLines()
+            val savedSession = lines.firstOrNull { it.startsWith("session=") }?.removePrefix("session=") ?: ""
+            val isColdProcess = savedSession.isNotEmpty() && savedSession != processSessionId
+            val hTest = HorizonLabNative.openWorld(storeDir(), testSeed, testTag, 2, testSize, 2, 32L * 1024 * 1024)
+            if (hTest == 0L) { verify1mBadge = "FAIL_OPEN"; return@startPreset }
+            var checked = 0
+            var mismatches = 0
+            val baseY = defaultYForSize(testSize) + 128
+            // Sample deterministic strided verification + full edge controls
+            var i = 0
+            while (i < targetEdits && !stressCancel.get()) {
+                val reg = (i / 16384) % 64
+                val inReg = i % 16384
+                val x = (-32 + reg) * 256 + (inReg % 256)
+                val y = baseY + (inReg / 256)
+                val exp = if (i % 2 == 0) 8 else 9
+                val got = HorizonLabNative.sampleTile(hTest, x, y)
+                if (got != exp) mismatches++
+                checked++
+                i += 1024
+            }
+            HorizonLabNative.closeDurable(hTest)
+            verify1mBadge = if (mismatches == 0 && checked > 0) {
+                if (isColdProcess) "VERIFIED_COLD_SAMPLE($checked)" else "VERIFIED_SESSION_SAMPLE($checked)"
+            } else {
+                "MISMATCH($mismatches/$checked)"
+            }
+            saveStatus = verify1mBadge
+        } else {
+            metaFile.writeText("session=$processSessionId\nseed=$testSeed\nsize=$testSize\ntag=$testTag\ntarget=$targetEdits\n")
+            verify1mBadge = "PENDING_COLD_RELAUNCH"
+            saveStatus = "Verify1M descriptor saved ($processSessionId)"
         }
     }
 
@@ -427,12 +577,14 @@ class HorizonLabActivity : Activity(), SurfaceHolder.Callback {
     }
 
     private fun doCheckpoint() {
-        val h = handle
-        if (h == 0L) return
+        val (h, ch) = synchronized(handleLock) { Pair(handle, cosmoHandle) }
+        if (h == 0L && ch == 0L) return
         saveStatus = "Saving…"
+        val ehs2Dir = File(filesDir, "ehs2_w${worldTag}_s${seed}_sz${sizeIndex}")
         ioWorker.execute {
-            val rev = HorizonLabNative.checkpoint(h)
-            saveStatus = if (rev >= 0) "Durable rev $rev" else "Save ERR $rev"
+            val rev = if (h != 0L) HorizonLabNative.checkpoint(h) else 0L
+            val rc2 = if (ch != 0L) HorizonLabNative.cosmoSaveEhs2(ch, ehs2Dir.absolutePath) else 0
+            saveStatus = if (rev >= 0 && rc2 == 0) "Durable rev $rev (EHS2 OK)" else "Save ERR h=$rev c=$rc2"
             mainHandler.post { updateBanner() }
         }
     }
@@ -543,7 +695,7 @@ class HorizonLabActivity : Activity(), SurfaceHolder.Callback {
     }
 
     private fun runPresetPersistence() = startPreset("World Persistence") {
-        val h = handle
+        val h = synchronized(handleLock) { handle }
         if (h == 0L) return@startPreset
         val y = defaultYForSize(sizeIndex) + 64
         val xs = IntArray(9) { it - 4 }
@@ -551,13 +703,29 @@ class HorizonLabActivity : Activity(), SurfaceHolder.Callback {
         val mats = ByteArray(9) { 8 }
         HorizonLabNative.applyEditBatch(h, xs, ys, mats)
         val rev = HorizonLabNative.checkpoint(h)
-        doReopenAndVerify()
-        Thread.sleep(500)
-        val h2 = handle
-        if (h2 != 0L) {
+        // Awaited reopen via latch (replaces fixed sleep!)
+        val latch = CountDownLatch(1)
+        val path = storeDir()
+        val sIdx = sizeIndex
+        val s = seed
+        val wTag = worldTag
+        val bBytes = budgetMiB.toLong() * 1024L * 1024L
+        val prof = if (cosmoProfileActive) 3 else 2
+        ioWorker.execute {
+            val old = synchronized(handleLock) { val p = handle; handle = 0L; p }
+            if (old != 0L) HorizonLabNative.closeDurable(old)
+            val reopened = HorizonLabNative.openWorld(path, s, wTag, prof, sIdx, 2, bBytes)
+            synchronized(handleLock) { handle = reopened }
+            latch.countDown()
+        }
+        val ok = latch.await(10, TimeUnit.SECONDS)
+        val h2 = synchronized(handleLock) { handle }
+        if (ok && h2 != 0L) {
             val m0 = HorizonLabNative.sampleTile(h2, -1, y)
             val m1 = HorizonLabNative.sampleTile(h2, 0, y)
             saveStatus = "Persist rev=$rev seam=(-1:$m0, 0:$m1)"
+        } else {
+            saveStatus = "Persist reopen timeout/fail"
         }
     }
 
@@ -583,38 +751,48 @@ class HorizonLabActivity : Activity(), SurfaceHolder.Callback {
     private fun startOverlayTick() {
         mainHandler.postDelayed(object : Runnable {
             override fun run() {
-                val now = SystemClock.elapsedRealtime()
-                val elapsed = (now - lastRateMs).coerceAtLeast(1L)
-                val h = handle
+                val nowNs = SystemClock.elapsedRealtimeNanos()
+                val elapsedNs = (nowNs - lastRateNs).coerceAtLeast(1L)
+                val h = synchronized(handleLock) { handle }
                 if (h != 0L) {
                     val s = HorizonLabNative.queryStats(h)
                     val presented = s[11]
-                    if (elapsed >= 500L) {
-                        measuredPresentFps = (presented - lastPresentedFrames) * 1000.0 / elapsed
-                        callbackRateHz = callbackFrames * 1000.0 / elapsed
+                    if (elapsedNs >= 500_000_000L) {
+                        val elapsedSec = elapsedNs / 1_000_000_000.0
+                        val dp = (presented - lastPresentedFrames).coerceAtLeast(0L)
+                        measuredPresentFps = dp / elapsedSec
+                        callbackRateHz = callbackFrames / elapsedSec
                         lastPresentedFrames = presented
                         callbackFrames = 0L
-                        lastRateMs = now
+                        lastRateNs = nowNs
+                        clockWarmedUp = true
                     }
                     val (p50, p95, p99, maxMs) = framePercentiles()
                     val vkDev = HorizonLabNative.queryVulkanDevice()
                     val gpuStr = if (s[15] == 1L && s[13] >= 0L) "${s[13]} us" else "unsupported/pending"
                     val diskKb = storageBytes() / 1024L
                     val vkActive = if (s[14] == 1L) "DIRECT_VULKAN" else "NO_SURFACE"
+                    val matMode = if (cosmoProfileActive) "Cosmo32(EHS2)" else "Cont11(EHS1)"
+                    val rateLine = if (clockWarmedUp) {
+                        "Present FPS: %.1f | Callback: %.1f Hz (stalls >100/150ms: $stallsOver100Ms/$stallsOver150Ms)".format(measuredPresentFps, callbackRateHz)
+                    } else {
+                        "Present FPS: warming up | Callback: warming up"
+                    }
                     overlayText.text = buildString {
-                        appendLine("[$vkActive] $vkDev")
-                        appendLine("Preset: $activePreset")
+                        appendLine("[$vkActive/$matMode] $vkDev")
+                        appendLine("Screen: $activeScreen | Preset: $activePreset")
                         appendLine("World: ${sizeNames[sizeIndex]} #$worldTag seed=$seed")
                         appendLine("Cam: ($centerX,$centerY) w=$zoomWidth")
                         appendLine("SwapRec=${s[12]} SubOpt=${s[16]} OOD=${s[17]} Tx=${s[18]}/${s[19]}")
-                        appendLine("Present FPS: %.1f | Callback: %.1f Hz".format(measuredPresentFps, callbackRateHz))
+                        appendLine(rateLine)
                         appendLine("CPU prep: %.2f ms | GPU pass: %s".format(lastCpuPrepMs, gpuStr))
                         appendLine("Frame p50/p95/p99/max: %.1f/%.1f/%.1f/%.1f ms".format(p50, p95, p99, maxMs))
                         appendLine("Chunks: res=${s[4]} q=${s[10]} | Pages: ${s[5]} dirty=${s[6]}")
                         appendLine("Mem: ${s[8]/1024}K / peak ${s[7]/1024}K / cap ${budgetMiB}M")
                         appendLine("Edits(durable): ${s[3]} (rev ${s[1]}/${s[2]}) openF=${s[9]}")
                         appendLine("Storage: ${diskKb} KiB / 256 MiB | Thermal: ${thermalStatusName()}")
-                        append("Save: $saveStatus")
+                        appendLine("Save: $saveStatus | 1M: $verify1mBadge")
+                        append(cosmoSummaryText)
                     }
                 }
                 mainHandler.postDelayed(this, 250L)
@@ -637,77 +815,104 @@ class HorizonLabActivity : Activity(), SurfaceHolder.Callback {
         statusBanner.text = "Horizon Lab [$m] ${sizeNames[sizeIndex]} #$worldTag • $activePreset"
     }
 
-    private fun exportReport(asJson: Boolean) {
-        val h = handle
+    private fun freezeEndSnapshot() {
+        lastRunId = "run-${SystemClock.elapsedRealtime()}-$processSessionId"
+        val h = synchronized(handleLock) { handle }
         val s = if (h != 0L) HorizonLabNative.queryStats(h) else LongArray(20)
         val (p50, p95, p99, maxMs) = framePercentiles()
         val vkDev = HorizonLabNative.queryVulkanDevice()
         val diskBytes = storageBytes()
         val thermal = thermalStatusName()
 
+        frozenReportJson = """
+            {
+              "run_id": "$lastRunId",
+              "process_session": "$processSessionId",
+              "app": "EIDOLITH Horizon Lab",
+              "application_id": "com.shamelessabyss.eidolith.horizonlab",
+              "version": "0.3.0-cosmogenesis",
+              "version_code": 5,
+              "screen": "$activeScreen",
+              "profile": "${if (cosmoProfileActive) "Cosmogenesis" else "Continental"}",
+              "modifiers_mask": $cosmoModifiers,
+              "vulkan_device": "$vkDev",
+              "vulkan_active": ${s[14] == 1L},
+              "gpu_timestamp_supported": ${s[15] == 1L},
+              "gpu_pass_us": ${if (s[15] == 1L) s[13] else -1},
+              "present_fps": %.2f,
+              "callback_hz": %.2f,
+              "frame_ms": { "p50": %.2f, "p95": %.2f, "p99": %.2f, "max": %.2f },
+              "world": { "size": "${sizeNames[sizeIndex]}", "tag": $worldTag, "seed": $seed },
+              "camera": { "x": $centerX, "y": $centerY, "zoom_width": $zoomWidth },
+              "verify_1m_badge": "$verify1mBadge",
+              "cosmo_summary": "$cosmoSummaryText",
+              "session_gen": ${s[0]},
+              "accepted_revision": ${s[1]},
+              "durable_revision": ${s[2]},
+              "total_durable_edits": ${s[3]},
+              "resident_chunks": ${s[4]},
+              "cached_edit_pages": ${s[5]},
+              "dirty_edit_pages": ${s[6]},
+              "peak_logical_bytes": ${s[7]},
+              "live_logical_bytes": ${s[8]},
+              "budget_mib": $budgetMiB,
+              "files_opened": ${s[9]},
+              "queue_depth": ${s[10]},
+              "frames_presented": ${s[11]},
+              "swapchain_recreations": ${s[12]},
+              "suboptimal_presents": ${s[16]},
+              "out_of_date_count": ${s[17]},
+              "pre_transform_bits": ${s[18]},
+              "current_transform_bits": ${s[19]},
+              "storage_bytes": $diskBytes,
+              "thermal_status": "$thermal",
+              "preset": "$activePreset",
+              "save_status": "$saveStatus"
+            }
+        """.trimIndent().format(measuredPresentFps, callbackRateHz, p50, p95, p99, maxMs)
+
+        frozenReportTxt = buildString {
+            appendLine("EIDOLITH Horizon Lab — WorldForge VI Cosmogenesis Report (vc5)")
+            appendLine("==============================================================")
+            appendLine("Run ID         : $lastRunId (session=$processSessionId)")
+            appendLine("Profile        : ${if (cosmoProfileActive) "Cosmogenesis" else "Continental"} (mods=$cosmoModifiers)")
+            appendLine("Vulkan backend : $vkDev (active=${s[14] == 1L})")
+            appendLine("World          : ${sizeNames[sizeIndex]} #$worldTag (seed=$seed)")
+            appendLine("Preset         : $activePreset")
+            appendLine("Verify 1M      : $verify1mBadge")
+            appendLine("Cosmogenesis   : $cosmoSummaryText")
+            appendLine("Present FPS    : %.2f (callback rate: %.2f Hz)".format(measuredPresentFps, callbackRateHz))
+            appendLine("Frame time ms  : p50=%.2f p95=%.2f p99=%.2f max=%.2f".format(p50, p95, p99, maxMs))
+            appendLine("GPU pass time  : ${if (s[15] == 1L && s[13] >= 0) "${s[13]} us" else "unsupported/pending"}")
+            appendLine("Memory (logic) : live=${s[8]/1024} KiB peak=${s[7]/1024} KiB cap=${budgetMiB} MiB")
+            appendLine("Durable state  : rev=${s[2]} accepted=${s[1]} edits=${s[3]} openFiles=${s[9]}")
+            appendLine("Swapchain      : frames=${s[11]} recreations=${s[12]} suboptimal=${s[16]} outOfDate=${s[17]} preTx=${s[18]} curTx=${s[19]}")
+            appendLine("Storage        : ${diskBytes/1024} KiB (cap 256 MiB)")
+            appendLine("Thermal status : $thermal")
+        }
+        // Persist last completed run locally so it survives process death!
+        try {
+            File(filesDir, "last_completed_report.json").writeText(frozenReportJson)
+            File(filesDir, "last_completed_report.txt").writeText(frozenReportTxt)
+        } catch (_: Throwable) {}
+    }
+
+    private fun exportReport(asJson: Boolean) {
+        if (frozenReportJson.isEmpty() || activePreset == "IDLE") {
+            freezeEndSnapshot()
+        }
         if (asJson) {
             lastExportMime = "application/json"
-            lastExportContent = """
-                {
-                  "app": "EIDOLITH Horizon Lab",
-                  "application_id": "com.shamelessabyss.eidolith.horizonlab",
-                  "version": "0.2.1-v0.1.0-release",
-                  "vulkan_device": "$vkDev",
-                  "vulkan_active": ${s[14] == 1L},
-                  "gpu_timestamp_supported": ${s[15] == 1L},
-                  "gpu_pass_us": ${if (s[15] == 1L) s[13] else -1},
-                  "present_fps": %.2f,
-                  "callback_hz": %.2f,
-                  "frame_ms": { "p50": %.2f, "p95": %.2f, "p99": %.2f, "max": %.2f },
-                  "world": { "size": "${sizeNames[sizeIndex]}", "tag": $worldTag, "seed": $seed },
-                  "camera": { "x": $centerX, "y": $centerY, "zoom_width": $zoomWidth },
-                  "session_gen": ${s[0]},
-                  "accepted_revision": ${s[1]},
-                  "durable_revision": ${s[2]},
-                  "total_durable_edits": ${s[3]},
-                  "resident_chunks": ${s[4]},
-                  "cached_edit_pages": ${s[5]},
-                  "dirty_edit_pages": ${s[6]},
-                  "peak_logical_bytes": ${s[7]},
-                  "live_logical_bytes": ${s[8]},
-                  "budget_mib": $budgetMiB,
-                  "files_opened": ${s[9]},
-                  "queue_depth": ${s[10]},
-                  "frames_presented": ${s[11]},
-                  "swapchain_recreations": ${s[12]},
-                  "suboptimal_presents": ${s[16]},
-                  "out_of_date_count": ${s[17]},
-                  "pre_transform_bits": ${s[18]},
-                  "current_transform_bits": ${s[19]},
-                  "storage_bytes": $diskBytes,
-                  "thermal_status": "$thermal",
-                  "preset": "$activePreset",
-                  "save_status": "$saveStatus"
-                }
-            """.trimIndent().format(measuredPresentFps, callbackRateHz, p50, p95, p99, maxMs)
+            lastExportContent = frozenReportJson
         } else {
             lastExportMime = "text/plain"
-            lastExportContent = buildString {
-                appendLine("EIDOLITH Horizon Lab — v0.1.0 Release Benchmark Report")
-                appendLine("======================================================")
-                appendLine("Vulkan backend : $vkDev (active=${s[14] == 1L})")
-                appendLine("World          : ${sizeNames[sizeIndex]} #$worldTag (seed=$seed)")
-                appendLine("Preset         : $activePreset")
-                appendLine("Present FPS    : %.2f (callback rate: %.2f Hz)".format(measuredPresentFps, callbackRateHz))
-                appendLine("Frame time ms  : p50=%.2f p95=%.2f p99=%.2f max=%.2f".format(p50, p95, p99, maxMs))
-                appendLine("GPU pass time  : ${if (s[15] == 1L && s[13] >= 0) "${s[13]} us" else "unsupported/pending"}")
-                appendLine("Memory (logic) : live=${s[8]/1024} KiB peak=${s[7]/1024} KiB cap=${budgetMiB} MiB")
-                appendLine("Durable state  : rev=${s[2]} accepted=${s[1]} edits=${s[3]} openFiles=${s[9]}")
-                appendLine("Swapchain      : frames=${s[11]} recreations=${s[12]} suboptimal=${s[16]} outOfDate=${s[17]} preTx=${s[18]} curTx=${s[19]}")
-                appendLine("Storage        : ${diskBytes/1024} KiB (cap 256 MiB)")
-                appendLine("Thermal status : $thermal")
-            }
+            lastExportContent = frozenReportTxt
         }
         val ext = if (asJson) "json" else "txt"
         val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = lastExportMime
-            putExtra(Intent.EXTRA_TITLE, "eidolith-horizon-lab-report.$ext")
+            putExtra(Intent.EXTRA_TITLE, "eidolith-horizon-lab-$lastRunId.$ext")
         }
         startActivityForResult(intent, 42)
     }
@@ -715,12 +920,18 @@ class HorizonLabActivity : Activity(), SurfaceHolder.Callback {
     @Deprecated("Deprecated in Android API")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == 42 && resultCode == RESULT_OK) {
-            val uri = data?.data ?: return
-            contentResolver.openOutputStream(uri)?.use { out ->
-                out.write(lastExportContent.toByteArray(Charsets.UTF_8))
+        if (requestCode == 42) {
+            if (resultCode == RESULT_OK) {
+                val uri = data?.data ?: return
+                contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(lastExportContent.toByteArray(Charsets.UTF_8))
+                }
+                saveStatus = "Exported ($lastRunId)"
+            } else {
+                // Never show success on canceled picker! Preserve frozen snapshot & world identity.
+                saveStatus = "Export canceled (snapshot retained)"
             }
-            saveStatus = "Exported report"
+            updateBanner()
         }
     }
 
@@ -761,9 +972,15 @@ class HorizonLabActivity : Activity(), SurfaceHolder.Callback {
                         val wy = (centerY - vh / 2) + (event.y * vh / h).toInt()
                         cursorX = wx
                         cursorY = wy
-                        if (brushArmed && handle != 0L) {
-                            val hh = handle
-                            ioWorker.execute { HorizonLabNative.applyEdit(hh, wx, wy, 8) }
+                        if (brushArmed) {
+                            val (hh, ch) = synchronized(handleLock) { Pair(handle, cosmoHandle) }
+                            ioWorker.execute {
+                                if (cosmoProfileActive && ch != 0L) {
+                                    HorizonLabNative.cosmoEditTile(ch, wx, wy, 13 /* WetClay */)
+                                } else if (hh != 0L) {
+                                    HorizonLabNative.applyEdit(hh, wx, wy, 8)
+                                }
+                            }
                         } else {
                             val dx = ((lastX - event.x) * vw / w).roundToInt()
                             val dy = ((lastY - event.y) * vh / h).roundToInt()

@@ -4,6 +4,8 @@
 pub mod engine_v2;
 #[cfg(feature = "horizon-v2")]
 pub mod horizon_v2;
+#[cfg(feature = "cosmogenesis-v4")]
+pub mod cosmogenesis_v4;
 pub mod runtime_v2;
 pub mod worldforge_v1;
 

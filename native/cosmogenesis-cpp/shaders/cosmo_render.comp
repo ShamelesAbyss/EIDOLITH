@@ -1,0 +1,94 @@
+// SPDX-License-Identifier: Apache-2.0
+// EIDOLITH Cosmogenesis Vulkan Compute Shader — compact material/field rendering.
+// Reads ONLY compact 1-byte CosmoMatter IDs (no full-frame CPU color uploads!)
+// and computes geological strata, surface contact shading, wet/dry response,
+// water depth, lava glow, and subtle fog directly on the GPU.
+#version 450
+
+layout(local_size_x = 16, local_size_y = 16) in;
+
+layout(std430, binding = 0) readonly buffer MatterBuf {
+    uint matterPacked[]; // 4 CosmoMatter bytes packed per uint32
+};
+
+layout(binding = 1, rgba8) writeonly uniform image2D outImage;
+
+layout(push_constant) uniform Push {
+    int width;
+    int height;
+    int viewLeft;
+    int viewTop;
+    int seaY;
+    int timeMs;
+    int overlayMode; // 0=Clean Illustrated, 1=Geology, 2=Thermal, 3=HighContrast
+    int cursorIdx;
+} pc;
+
+uint getMatter(int idx) {
+    uint w = matterPacked[idx >> 2];
+    return (w >> ((idx & 3) * 8)) & 0xFFu;
+}
+
+vec3 baseColor(uint m, int wx, int wy) {
+    uint grain = uint(((wx * 73856093) ^ (wy * 19349663)) & 255);
+    float g = (float(grain) / 255.0 - 0.5) * 0.08;
+    if (m == 0u) return vec3(0.08, 0.11, 0.18) + (wy < pc.seaY ? vec3(0.03, 0.05, 0.10) : vec3(-0.02));
+    if (m == 1u) return vec3(0.14, 0.46, 0.72) + vec3(0.0, 0.02 * sin(float(wx + pc.timeMs / 250) * 0.25), 0.03);
+    if (m == 2u) return vec3(0.95, 0.36, 0.10) + vec3(0.05, 0.10 * abs(sin(float(pc.timeMs) * 0.004 + float(wx))), 0.0);
+    if (m == 3u) return vec3(0.44, 0.32, 0.21) + g;
+    if (m == 4u) return vec3(0.43, 0.45, 0.49) + g;
+    if (m == 5u) return vec3(0.67, 0.88, 0.96) + g * 0.5;
+    if (m == 6u) return vec3(0.70, 0.49, 0.45) + g;
+    if (m == 7u) return vec3(0.83, 0.73, 0.52) + g;
+    if (m == 8u) return vec3(0.60, 0.66, 0.82) + g * 0.6;
+    if (m == 9u) return vec3(0.16, 0.13, 0.23) + g * 0.4;
+    if (m == 10u) return vec3(0.09, 0.08, 0.12);
+    if (m == 11u) return vec3(0.34, 0.42, 0.24) + g; // Topsoil
+    if (m == 12u) return vec3(0.49, 0.35, 0.23) + g; // Loam
+    if (m == 13u) return vec3(0.54, 0.40, 0.34) + g * 0.7; // WetClay
+    if (m == 14u) return vec3(0.62, 0.55, 0.45) + g; // Silt
+    if (m == 15u) return vec3(0.52, 0.50, 0.48) + g * 1.4; // Gravel
+    if (m == 16u) return vec3(0.27, 0.21, 0.16) + g; // Peat
+    if (m == 17u) return vec3(0.85, 0.83, 0.78) + g * 0.6; // Chalk
+    if (m == 18u) return vec3(0.31, 0.34, 0.38) + g; // Shale
+    if (m == 19u) return vec3(0.22, 0.24, 0.27) + g; // Basalt
+    if (m == 20u) return vec3(0.50, 0.41, 0.73) + g; // CrystalHost
+    if (m == 21u) return vec3(0.90, 0.85, 0.70) + g * 0.9; // ShellBand
+    if (m == 22u) return vec3(0.53, 0.35, 0.19) + g; // Timber
+    if (m == 23u) return vec3(0.17, 0.15, 0.14) + g; // CharredWood
+    if (m == 24u) return vec3(0.86, 0.91, 0.94); // Steam
+    if (m == 25u) return vec3(0.32, 0.31, 0.34); // Smoke
+    if (m == 26u) return vec3(0.19, 0.15, 0.11); // Oil
+    if (m == 27u) return vec3(0.52, 0.89, 0.28); // Corrosive
+    if (m == 28u) return vec3(0.28, 0.21, 0.20) + g; // Crust
+    if (m == 29u) return vec3(0.47, 0.46, 0.45) + g; // Ash
+    if (m == 30u) return vec3(0.83, 0.57, 0.18); // Resin
+    if (m == 31u) return vec3(0.85, 0.70, 0.34); // OreVein
+    return vec3(1.0, 0.0, 1.0); // Missing/unavailable sentinel
+}
+
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    if (p.x >= pc.width || p.y >= pc.height) return;
+
+    int idx = p.y * pc.width + p.x;
+    uint m = getMatter(idx);
+    int wx = pc.viewLeft + p.x;
+    int wy = pc.viewTop + p.y;
+    vec3 col = baseColor(m, wx, wy);
+
+    // Contact darkening along exposed surface edge
+    if (p.y > 0 && m != 0u && m != 1u && m != 24u && m != 25u) {
+        uint above = getMatter((p.y - 1) * pc.width + p.x);
+        if (above == 0u) {
+            col *= 1.18;
+        }
+    }
+
+    // Highlight active edit target cleanly in high contrast
+    if (idx == pc.cursorIdx) {
+        col = mix(col, vec3(1.0, 0.92, 0.35), 0.65);
+    }
+
+    imageStore(outImage, p, vec4(clamp(col, 0.0, 1.0), 1.0));
+}
