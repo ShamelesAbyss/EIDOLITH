@@ -33,6 +33,16 @@ int main(void) {
     assert(eidolith_cosmo_v4_pass_digest(s, 0, 128, 34, &dig, &halo) == EIDOLITH_COSMO_OK);
     assert(eidolith_cosmo_v4_pass_digest(s, 0, 128, 35, &dig, &halo) == EIDOLITH_COSMO_ERR_INVALID_INPUT);
 
+    /* Additive v0.3.0 terrain acoustics check: solid wall attenuates more than excavated air */
+    uint32_t occ_solid = 0, occ_open = 0, encl = 0, tiles_solid = 0, tiles_open = 0;
+    assert(eidolith_cosmo_v4_edit_tile(s, 2, 120, 4 /* Stone */) == EIDOLITH_COSMO_OK);
+    assert(eidolith_cosmo_v4_edit_tile(s, 3, 120, 4 /* Stone */) == EIDOLITH_COSMO_OK);
+    assert(eidolith_cosmo_v4_trace_acoustics(s, 0, 120, 5, 120, &occ_solid, &encl, &tiles_solid) == EIDOLITH_COSMO_OK);
+    assert(eidolith_cosmo_v4_edit_tile(s, 2, 120, 0 /* Air */) == EIDOLITH_COSMO_OK);
+    assert(eidolith_cosmo_v4_edit_tile(s, 3, 120, 0 /* Air */) == EIDOLITH_COSMO_OK);
+    assert(eidolith_cosmo_v4_trace_acoustics(s, 0, 120, 5, 120, &occ_open, &encl, &tiles_open) == EIDOLITH_COSMO_OK);
+    assert(tiles_solid >= 2 && tiles_open < tiles_solid && occ_open > occ_solid);
+
     assert(eidolith_cosmo_v4_close(s) == EIDOLITH_COSMO_OK);
     printf("COSMOGENESIS_C11_ABI_PASS\n");
     return 0;

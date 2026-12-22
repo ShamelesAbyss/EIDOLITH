@@ -6,141 +6,107 @@
   <a href="#downloads">Downloads</a> · <a href="#capabilities">Capabilities</a> · <a href="#getting-started">Quick start</a> · <a href="#visual-gallery">Gallery</a> · <a href="#architecture">Architecture</a> · <a href="#performance--evidence">Evidence</a> · <a href="https://github.com/ShamelesAbyss/EIDOLITH/actions">CI</a> · <a href="LICENSE">Apache 2.0</a>
 </p>
 
-**Carve a staircase across a region boundary. Break a wet-clay bank beneath a perched lake. Travel thousands of tiles away. Close the process.** When you return, every cut, poured cell, and region commit is still yours — while a second world ID on the exact same seed remains untouched.
+**Carve a staircase across a region boundary. Breach a wet-clay bank beneath a perched lake. Watch the timber span fracture, the light flood in, and the sound echo down the cavern.** Travel thousands of tiles away, close the process, and return — every change is still yours while a same-seed twin remains untouched.
 
-EIDOLITH `v0.2.0 | CONVERGENCE` unites **WorldForge I–IV**, **WorldForge VI (Cosmogenesis)**, and **WorldForge VII (Overdrive)** into one standalone, zero-external-dependency Rust engine with portable C11/C++17 SDKs, Vulkan compute verification, and an Android ARM64 runtime.
+EIDOLITH **`v0.3.0 | INFINITUM`** builds on **`v0.2.0 | CONVERGENCE`** with **Lumen** atmosphere & material shading, **Resonance** terrain-occluded acoustics & audio bus mixing, **Kinetics 2D** rigid-body swept CCD, **Creator Content Packs**, a **coupled end-to-end expedition**, and **Universalis U1/U2/U3** 3D volumetric meshing, multi-LOD & cube-sphere coordinates — all zero-external-dependency Rust with portable C11/C++17 SDKs.
 
 <p align="center"><img src="docs/brand/eclipse.jpg" width="100%" alt="Eclipse, EIDOLITH brand artwork of a crystal suspended over a lake between two auroras"><br><sub>ECLIPSE &nbsp; / &nbsp; Brand artwork · <a href="#visual-gallery">See real engine output ↓</a></sub></p>
 
 ## Downloads
 
-**[v0.2.0 · CONVERGENCE](https://github.com/ShamelesAbyss/EIDOLITH/releases/tag/v0.2.0)** is the latest stable public release.
+**[v0.3.0 · INFINITUM](https://github.com/ShamelesAbyss/EIDOLITH/releases/tag/v0.3.0)** is the latest stable public release. ([`v0.2.0 · CONVERGENCE`](https://github.com/ShamelesAbyss/EIDOLITH/releases/tag/v0.2.0) remains immutable.)
 
 | Start here | Package |
 | --- | --- |
-| Build a native host | [Windows x64](https://github.com/ShamelesAbyss/EIDOLITH/releases/download/v0.2.0/EIDOLITH-SDK-v0.2.0-Windows-x86_64.zip) · [Linux x64](https://github.com/ShamelesAbyss/EIDOLITH/releases/download/v0.2.0/EIDOLITH-SDK-v0.2.0-Linux-x86_64.tar.gz) · [Android ARM64](https://github.com/ShamelesAbyss/EIDOLITH/releases/download/v0.2.0/EIDOLITH-SDK-v0.2.0-Android-arm64.zip) |
-| Audit the release | [Source](https://github.com/ShamelesAbyss/EIDOLITH/releases/download/v0.2.0/EIDOLITH-Engine-v0.2.0-Source.zip) · [Docs](https://github.com/ShamelesAbyss/EIDOLITH/releases/download/v0.2.0/EIDOLITH-Documentation-v0.2.0.zip) · [Benchmarks](https://github.com/ShamelesAbyss/EIDOLITH/releases/download/v0.2.0/EIDOLITH-Benchmark-Results-v0.2.0.zip) · [Manifest](https://github.com/ShamelesAbyss/EIDOLITH/releases/download/v0.2.0/RELEASE-MANIFEST-v0.2.0.json) · [SHA256SUMS](https://github.com/ShamelesAbyss/EIDOLITH/releases/download/v0.2.0/SHA256SUMS) |
+| Build a native host | [Windows x64](https://github.com/ShamelesAbyss/EIDOLITH/releases/download/v0.3.0/EIDOLITH-SDK-v0.3.0-Windows-x86_64.zip) · [Linux x64](https://github.com/ShamelesAbyss/EIDOLITH/releases/download/v0.3.0/EIDOLITH-SDK-v0.3.0-Linux-x86_64.tar.gz) · [Android ARM64](https://github.com/ShamelesAbyss/EIDOLITH/releases/download/v0.3.0/EIDOLITH-SDK-v0.3.0-Android-arm64.zip) |
+| Hear the audio engine | [Audio Lab WAVs · 48 kHz Stereo](https://github.com/ShamelesAbyss/EIDOLITH/releases/download/v0.3.0/EIDOLITH-Audio-Lab-v0.3.0.zip) |
+| Audit the release | [Source](https://github.com/ShamelesAbyss/EIDOLITH/releases/download/v0.3.0/EIDOLITH-Engine-v0.3.0-Source.zip) · [Docs](https://github.com/ShamelesAbyss/EIDOLITH/releases/download/v0.3.0/EIDOLITH-Documentation-v0.3.0.zip) · [Benchmarks](https://github.com/ShamelesAbyss/EIDOLITH/releases/download/v0.3.0/EIDOLITH-Benchmark-Results-v0.3.0.zip) · [Manifest](https://github.com/ShamelesAbyss/EIDOLITH/releases/download/v0.3.0/RELEASE-MANIFEST-v0.3.0.json) · [SHA256SUMS](https://github.com/ShamelesAbyss/EIDOLITH/releases/download/v0.3.0/SHA256SUMS) |
 | Explore on Android 8+ | Latest signed public APK: [Horizon Lab v0.1.0 · ARM64](https://github.com/ShamelesAbyss/EIDOLITH/releases/download/v0.1.0-long-horizon/EIDOLITH-Horizon-Lab-v0.1.0-arm64.apk) *(see note below)* |
 
-> **Horizon Lab signing status** · The `v0.2.0` Horizon Lab source (`versionCode = 5`, `versionName = "0.2.0-convergence"`) compiles cleanly and passes 16 KiB ZIP/ELF alignment checks, but QA keystore signing is currently `BLOCKED_EXTERNAL` because the host keystore password is not configured. No unsigned or mismatched-key APK is published as signed.
+> **Horizon Lab signing status** · Horizon Lab `v0.3.0` (`versionCode = 6`, `versionName = "0.3.0-infinitum"`) builds cleanly, passes 16 KiB ZIP/ELF alignment, and carries `0` 3D symbols, but QA keystore signing remains `BLOCKED_EXTERNAL` because the keystore password is not configured on this host.
 
 ## Capabilities
 
 | Subsystem | Status | Scope |
 | --- | --- | --- |
-| **WorldForge I–IV** (Continental, Living Landscapes, Discovery, Long Horizon) | **Supported (2D)** | Bounded `Tiny`–`Titanic` (`131,072 × 4,096`), `EHS1` atomic store, `V2Reachable` placement |
-| **WorldForge VI** (Cosmogenesis `WorldPlan`, 32 `CosmoMatter`, 35 staged passes, `AlchemySolver`, `EHS2`) | **Opt-in (`cosmogenesis-v4`)** | Progressive `execute_staged_rect()`, exact integer mass conservation, fault-tested `EHS2` commits |
-| **WorldForge VII** (Overdrive `RevisionedViewCache`, incremental RGB lighting, `ActiveAlchemySolver`, `EcologySim`, `FlightRecorder`) | **Opt-in / Integrated** | View cache & flight recorder wired into `cosmogenesis-v4`; schedule-invariant ecology; 0-residual active frontier |
-| **Native SDKs** (C11, C++17 RAII, Android `arm64-v8a`) | **Supported** | Clean-room verified on Windows MSVC & Linux GCC/G++ with zero repo dependency |
-| **Vulkan Compute** (`cosmo_render.comp.spv`) | **Verified (RTX 4070)** | Real GPU dispatch & pixel readback; not a full-frame interactive renderer claim |
-| **OpenFrontier** (±950M origin rebasing) | **Experimental** | Coordinate-rebased open horizontal mode |
-| **3D Brick Volume** (`eidolith-cosmogenesis-3d`) | **Prototype Only** | Standalone data/mesh feasibility crate; excluded from 2D Android builds |
-| **Physical Fold qualification** | **Unmeasured on v0.2.0** | Requires owner Pixel 10 Pro Fold (GrapheneOS, touch-only) |
+| **WorldForge I–VII** (Continental, Discovery, Horizon, Cosmogenesis, Overdrive) | **Supported (2D)** | Seamless deep furnace wave, 35 staged passes, 32 `CosmoMatter`, `EHS1` & `EHS2` stores |
+| **LUMEN** (`eidolith::lumen_atmosphere`) | **Supported (2D)** | 5-regime continuous biome weights, hysteresis sky blending, 32-material appearance, lit cross-sections |
+| **RESONANCE** (`eidolith::resonance_acoustics`) | **Verified (Offline DSP)** | Terrain ray-cast occlusion, cavern reverb, 6-bus `BusMixer`, deduplicator, ambience beds, WAV export + C ABI hook |
+| **KINETICS 2D** (`eidolith::kinetic_bodies`) | **Supported (2D)** | Swept CCD anti-tunneling, `BreakableLink`, buoyancy, 4-pass stack, `TriggerTracker`, `EK2D` v1 codec |
+| **Creator Content Packs** (`eidolith::content_pack`) | **Supported** | Validated `ContentPackV1` schemas allowing distinct game rulesets on the unchanged core |
+| **Coupled Expedition** (`eidolith::infinitum_expedition`) | **Experimental Integrated** | End-to-end real `WorldPlan` site uniting Alchemy, incremental Lighting, Kinetics, AI, Biosphere & Audio |
+| **Vulkan Compute** (`cosmo_render.comp.spv`) | **Verified (RTX 4070)** | Discrete GPU compute dispatch & pixel readback |
+| **UNIVERSALIS U1/U2/U3** (`eidolith-cosmogenesis-3d`) | **Prototype Only** | 6-face neighbor-culled mesher, multi-LOD, swept 3D CCD, cube-sphere coords; excluded from 2D Android |
+| **Physical Fold qualification** | **Unmeasured on v0.3.0** | Requires owner Pixel 10 Pro Fold (GrapheneOS, touch-only) |
 
 ## Getting started
 
-### Generate two worlds
-
-From the repository root, run the atlas generator (zero external Rust crate dependencies):
-
 ```sh
-cargo run --manifest-path engine/eidolith/Cargo.toml --offline --locked --release --example worldforge_atlas -- seeds.svg 82 -17
+# Generate 3 playable Resonance WAV files (48 kHz stereo PCM)
+cargo run --manifest-path engine/eidolith/Cargo.toml --locked --offline --release --example resonance_lab_wav -- ./audio_out
+
+# Run the coupled end-to-end Infinitum expedition (WAV + before/after + lit Lumen PPM)
+cargo run --manifest-path engine/eidolith/Cargo.toml --locked --offline --release --example infinitum_expedition_demo -- ./exp_out
+
+# Render the Universalis 3D volumetric triptych (lit / normal / depth)
+cargo run --manifest-path engine/eidolith-cosmogenesis-3d/Cargo.toml --locked --offline --release --example universalis_3d_lab -- ./lab3d_out
 ```
 
-[Atlas options](docs/worldforge-atlas.md) · [SDK quick start for C11 and C++17](docs/sdk-quickstart.md) · [Convergence acceptance ledger](docs/convergence-acceptance.md) · [Android host guide](android/README.md)
-
-<details>
-<summary><b>Run the test suite, 1M and 10M cold-process checks</b></summary>
-
-```sh
-cargo test --manifest-path engine/eidolith/Cargo.toml --locked --offline --release
-cargo test --manifest-path engine/eidolith-horizon/Cargo.toml --locked --offline --release
-cargo test --manifest-path engine/eidolith-ffi/Cargo.toml --locked --offline --release --features horizon-v2,cosmogenesis-v4
-cargo test --manifest-path engine/eidolith-cosmogenesis-3d/Cargo.toml --locked --offline --release
-
-# 1,048,576 distinct edits (two separate OS processes)
-store=$(mktemp -d)
-cargo run --manifest-path engine/eidolith-horizon/Cargo.toml --locked --offline --release --example million_edit_verify -- write "$store" 1048576
-cargo run --manifest-path engine/eidolith-horizon/Cargo.toml --locked --offline --release --example million_edit_verify -- verify "$store" 1048576
-
-# 10,000,000 distinct edits (two separate OS processes)
-store10=$(mktemp -d)
-cargo run --manifest-path engine/eidolith-horizon/Cargo.toml --locked --offline --release --example verify_10m_overdrive -- write "$store10"
-cargo run --manifest-path engine/eidolith-horizon/Cargo.toml --locked --offline --release --example verify_10m_overdrive -- verify "$store10"
-```
-
-Look for `verified=1048576 mismatches=0` and `verified=10000000 mismatches=0 sentinel_ok=true`.
-
-</details>
+[SDK quick start](docs/sdk-quickstart.md) · [Infinitum acceptance ledger](docs/infinitum-acceptance.md) · [v0.3.0 release notes](docs/release-v0.3.0.md) · [Android host guide](android/README.md)
 
 <img src="docs/brand/rift.svg" width="100%" alt="">
 
 ## Visual gallery
 
-### Four Cosmogenesis worlds (v0.2.0 engine output)
+### Coupled Infinitum expedition — before & after breach
 
-Sampled directly from `cosmogenesis_survey` on `v0.2.0` (`-71432969`, `10007`, `10022`, `20261220`): tilted strata, fault offsets, perched lakes over wet clay, buried halls, fracture networks, dissolution chambers, dedicated coastal shelves, sky islands, and deep thermal pockets.
+Discovered on a real generated `WorldPlan` site (`seed=20261220`): untouched wet-clay bank (left) vs breached plug with live flowing channel, shimmering water caustics, incremental lighting parity (`parity=true`), fractured timber span (`fractured=true`), fleeing grazer, and synchronized stereo WAV output (`right`).
 
-<img src="docs/assets/cosmogenesis-seed-gallery.png" width="100%" alt="2x2 grid of four generated Cosmogenesis worlds showing faults, strata, perched lakes, caves, oceans, sky islands, and deep lava pockets.">
+<img src="docs/assets/infinitum-expedition-before-after.png" width="100%" alt="Before and after frames of the coupled Infinitum expedition breaching a perched reservoir over a buried hall.">
 
-### Detached C++17 client — before & after excavation
+### Seamless deep furnace — four Cosmogenesis worlds (`v0.3.0`)
 
-Rendered by [`native/cosmogenesis-cpp/second_client.cpp`](native/cosmogenesis-cpp/second_client.cpp) linking only `eidolith_ffi.lib` and `eidolith_cosmogenesis.hpp` — alternate amber pack (left) vs default pack after cutting a diagonal survey shaft through the fossil shell band (right).
+The seeded `DOMAIN_THERMAL` wave eliminates the flat horizontal furnace boundary across all four sampled seeds (`-71432969`, `10007`, `10022`, `20261220`).
 
-<img src="docs/assets/cosmogenesis-second-client-before-after.png" width="100%" alt="Side-by-side output from the detached C++17 second client showing before (amber pack) and after (default pack with excavated shaft).">
+<img src="docs/assets/cosmogenesis-seed-gallery.png" width="100%" alt="2x2 grid of four Cosmogenesis worlds showing seamless undulating deep furnace boundaries, faults, strata, perched lakes, caves, oceans, and sky islands.">
 
-### One seed, two histories (Horizon Vulkan Observatory)
+### Lumen lit cross-section (`eidolith::lumen_atmosphere`)
+
+<img src="docs/assets/infinitum-lumen-lit-world.png" width="100%" alt="Lit cross-section rendered with Lumen continuous atmosphere, material appearance, depth fog, crystal veins, and exposed-ledge highlights.">
+
+### Universalis 3D lab triptych (`PROTOTYPE_ONLY`)
+
+CPU software perspective render of a terraced two-brick volumetric canyon with an excavated cross-brick tunnel (`EU3D` v1 round-tripped): **Lit Shaded** (left), **World-Space Normals** (center), and **Depth Buffer** (right).
+
+<img src="docs/assets/universalis-3d-lab-render.png" width="100%" alt="Three-panel triptych showing lit shaded 3D voxel canyon, world-space normal debug view, and depth buffer view.">
+
+<details>
+<summary><b>Earlier Horizon Observatory &amp; V2Reachable captures</b></summary>
 
 <img src="docs/assets/horizon-contact-sheet.png" width="100%" alt="Six Vulkan captures showing a coast, a region boundary before and after excavation, residency, a reopened staircase and a pristine twin.">
 
-**Top row** · Coast to seam at `x = −1 → 0`, with a trench, staircase, and sand marker crossing the boundary. **Bottom row** · Edited regions highlighted, cold-reopened staircase matching byte for byte, and untouched same-seed twin.
-
-<details>
-<summary><b>Subsurface cross-sections &amp; V2Reachable placement</b></summary>
-
 <img src="docs/assets/worldforge-sections.svg" width="100%" alt="Two sampled Continental cross-sections showing the surface, cave networks and deep strata.">
-
-<img src="docs/assets/discovery-multi-seed.png" width="100%" alt="Paired legacy and reachable placement maps for seeds 10022, 10030 and 10015.">
-
-Across 3,584 worlds, `V2Reachable` lowered median blind-walk distance from **140 to 120 steps** ([paired evaluation](docs/worldforge-discovery.md)).
 
 </details>
 
 <img src="docs/brand/rift.svg" width="100%" alt="">
 
-## Architecture
-
-| Layer | Responsibility |
-| --- | --- |
-| [WorldForge](docs/worldforge.md) | `WorldDescriptor` (`ECDS` v1), bounded `WorldPlan`, 35-stage progressive pipeline (`execute_staged_rect`), geology, voids, climate, habitats, and `V2Reachable` placement |
-| [Horizon](docs/worldforge-long-horizon.md) | 32 × 32 chunk streaming, 256 × 256 edit paging, `EHS1` & `EHS2` atomic multi-region stores, crash/fault recovery, and 10-category `BudgetLedger` |
-| [Alchemy & Overdrive](docs/convergence-acceptance.md) | Fixed-step mass-conserving cellular simulation, `ActiveAlchemySolver`, incremental RGB lighting, schedule-invariant `EcologySim`, `RevisionedViewCache`, and `FlightRecorder` |
-| [Rust core](engine/eidolith/src/lib.rs) | Safe Rust (`#![forbid(unsafe_code)]`), fixed-step kinetics, `Resonance` audio mixer, visibility, and telemetry; zero external dependencies |
-| [Native SDK](engine/eidolith-ffi) | Versioned C ABI (`WorldForgeV1`, `horizon-v2`, `cosmogenesis-v4`) and C++17 RAII wrappers |
-| [Horizon Lab](android/horizon-lab) | Android ARM64 surface, touch/rotation handling, stress presets, and report export |
-| [3D Prototype](engine/eidolith-cosmogenesis-3d) | Isolated density-field brick volume feasibility crate (excluded from 2D Android) |
-
 ## Performance & evidence
 
-All host figures measured on **Windows 11 `x86_64`, Intel Core i9-14900HX, NVIDIA RTX 4070 Laptop GPU** against `v0.2.0`:
+All host measurements on **Windows 11 `x86_64`, Intel Core i9-14900HX, NVIDIA RTX 4070 Laptop GPU** against **`v0.3.0`**:
 
 | Measurement | Result | Notes |
 | --- | ---: | --- |
-| **1,048,576** edits (cold reopen, 2 processes) | `1.63 s` write / `1.09 s` verify | `3.01 MiB` disk, `5.00 MiB` tracked peak, `startup_files=3`, **`0` mismatches** |
-| **10,000,000** edits (cold reopen, 2 processes) | `13.44 s` write / `5.77 s` verify | `20,195,988 B` disk, `10.00 MiB` tracked peak, `startup_files=3`, **`0` mismatches** |
-| **10,000-seed** descriptor survey | `469.39 ms` | `10,000/10,000` bounded, `max=12,752 B`, `left=5,022 / right=4,969` |
+| **1,048,576** edits (cold reopen, 2 processes) | `1.75 s` write / `1.13 s` verify | `3.01 MiB` disk, `5.00 MiB` tracked peak, `startup_files=3`, **`0` mismatches** |
+| **10,000,000** edits (cold reopen, 2 processes) | `13.40 s` write / `5.71 s` verify | `20,195,988 B` disk, `10.00 MiB` tracked peak, `startup_files=3`, **`0` mismatches** |
+| **10,000-seed** descriptor survey | `496.1 ms` | `10,000/10,000` bounded, `max=12,752 B`, `left=5,022 / right=4,969` |
 | **RTX 4070** Vulkan compute dispatch | `PASS` | `cosmo_render.comp.spv` (`9,920 B`), `sentinel255=(255,0,255)` readback verified |
-| **Rotation / suboptimal storm** (C++17 host) | `10,000` accepted / `1` recreate | Verified on fold+resize change with concurrent reader/switcher threads |
+| **Resonance Audio Lab** (48 kHz stereo PCM) | `4 WAVs` | `open_rms=0.0391`, `occ_rms=0.0092 (tiles=4)`, `cav_rms=0.0373 (encl=0.82)` |
+| **Universalis 3D Lab** (2 bricks, `EU3D` v1) | `2,048 tris` | `8,192` round-tripped edits, full 6-face neighbor-culled mesh + seam negative control |
 
-Engine-tracked memory counters exclude driver, JNI, and OS RSS allocations. See [Convergence acceptance](docs/convergence-acceptance.md) · [Release notes](docs/release-v0.2.0.md) · [Changelog](CHANGELOG.md).
+Engine-tracked memory counters exclude driver, JNI, and OS RSS allocations. See [Infinitum acceptance](docs/infinitum-acceptance.md) · [v0.3.0 release notes](docs/release-v0.3.0.md) · [Changelog](CHANGELOG.md).
 
 <img src="docs/brand/rift.svg" width="100%" alt="">
-
-## Roadmap — Operation Infinitum
-
-- **Shipped in `v0.2.0 | CONVERGENCE`:** Unified WorldForge I–IV + VI + VII, Audit A–H fixes, 1M & 10M cold-process edit proofs, RTX 4070 compute dispatch, clean-room Windows/Linux/Android SDKs.
-- **Next (Part II vertical slice, separate PR):** **Resonance** terrain acoustics & WAV export lab, **Kinetics** 2D rigid-body/swept-CCD spine, and **Universalis U1** full 6-face neighbor-culled 3D voxel mesher.
-- **External qualification pending:** Re-signing Horizon Lab `vc5+` APK once keystore credentials are provided, and physical Pixel 10 Pro Fold (GrapheneOS) touch-only run.
 
 ## Vesperwake
 

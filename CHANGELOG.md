@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.3.0 — Infinitum
+
+Delivers the **Operation Infinitum** subsystem expansion built on immutable `v0.2.0 | CONVERGENCE`: **Lumen** atmosphere & material shading, **Resonance** terrain acoustics & audio bus mixer, **Kinetics 2D** rigid-body spine with breakable links & `EK2D` persistence, a **coupled end-to-end expedition** on naturally generated `WorldPlan` terrain, **Creator Content Packs** (`ContentPackV1`), additive C ABI acoustics tracing, and **Universalis U1/U2/U3** multi-material 3D meshing, multi-LOD, swept 3D collision & cube-sphere planetary coordinates.
+
+### Added & Upgraded
+- **WorldForge — Seamless Deep Furnace (`pipeline.rs`):** Replaced the flat `y = 3/4 * height` transition with a seeded coordinate-continuous wave (`DOMAIN_THERMAL`) eliminating the horizontal furnace stripe across all seeds.
+- **LUMEN 2D Atmosphere & Shading (`eidolith::lumen_atmosphere`):** Continuous 5-regime `BiomeAtmosphereWeights`, temporal hysteresis `AtmosphereBlender` (prevents single-tile sky snaps), `MaterialAppearance` for all 32 `CosmoMatter` IDs (albedo, roughness, reflectivity, emission, transmittance, water caustics), and `render_lit_cross_section_rgb()` driven by incremental `LightingField`.
+- **RESONANCE Audio Runtime (`eidolith::resonance_acoustics`):** Bresenham terrain ray-cast occlusion through `CosmoMatter`, 8-ray cavern enclosure reverb, material-dependent impact synthesis, soft `tanh` headroom guard (`|s| <= 1.0`), 6-bus `BusMixer` (gain/mute/ramp), `AudioEventDeduplicator` (prevents reload duplicates), `synthesize_ambience_bed()`, and playable 48 kHz 16-bit stereo PCM `.wav` export (`resonance_lab_wav`).
+- **KINETICS 2D Rigid-Body Spine (`eidolith::kinetic_bodies`):** Deterministic `Shape2D::Aabb`/`Circle`, sub-stepped swept CCD anti-tunneling through 1-tile barriers, restitution/friction, fluid buoyancy/drag, 4-pass vertical stacking, `BreakableLink` fracture events, `raycast_tiles()`, deduplicated `TriggerTracker`, `wake_bodies_near_edit()`, `EK2D` v1 mid-flight save/reopen codec, and direct `KineticContactEvent::to_impact_trigger()` feeding Resonance.
+- **Coupled End-to-End Expedition (`eidolith::infinitum_expedition`):** Discovers a natural perched-reservoir `WorldPlan` site and couples Alchemy, incremental Lighting (bit-for-bit parity vs `rebuild_reference()`), Kinetics 2D breakable span collapse, Biosphere ecology, AI flee response, and Resonance stereo WAV mix vs an untouched sibling control (`infinitum_expedition_demo`).
+- **Creator Content Packs (`eidolith::content_pack`):** Versioned `ContentPackV1` with strict validation, FNV-1a digest, and two distinct rulesets tested on the unchanged core.
+- **Additive C ABI (`eidolith-ffi` `--features cosmogenesis-v4`):** Added `eidolith_cosmo_v4_trace_acoustics()` preserving full binary compatibility with `COSMO_V4_ABI_VERSION == 4`.
+- **UNIVERSALIS U1/U2/U3 (`eidolith-cosmogenesis-3d` — `PROTOTYPE_ONLY`, excluded from 2D Android):** Complete 6-face neighbor-culled `BrickMesh` extraction with outward CCW winding & unit normals, naive-mesher seam negative control, `EU3D` v1 edit codec, multi-material `sample_voxel_material()`, multi-LOD `extract_brick_mesh_lod()`, `raycast_voxels_3d()`, swept `RigidBody3D`, `CubeFace` cube-sphere coordinates, `rebase_sector_offset()`, and `universalis_3d_lab` 3-panel triptych rasterizer (lit / normal / depth).
+
+### Compatibility
+- `v0.2.0` tag remains immutable; `WorldForgeV1`, `Horizon v2`/`EHS1`, `cosmogenesis-v4` ABI v4/`EHS2` v2, and `vesperwake-adapter` remain preserved and backwards-compatible.
+- Horizon Lab Android app: `versionCode = 6`, `versionName = "0.3.0-infinitum"` (`HAS_3D_SYMBOLS=0`; QA APK signing remains `BLOCKED_EXTERNAL` pending host keystore password).
+
 ## 0.2.0 — Convergence
 
 Consolidates **WorldForge VI (Cosmogenesis)** (PR #6) and **WorldForge VII (Overdrive)** (PR #7) onto the animated Eclipse `main` baseline into one coherent standalone engine release, resolving all eight Convergence audit findings (A–H).

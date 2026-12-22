@@ -135,6 +135,17 @@ int32_t eidolith_cosmo_v4_pass_digest(
     uint64_t *out_digest,
     uint32_t *out_halo_radius);
 
+/* Trace discrete terrain acoustics between source and listener against live edited world state. */
+int32_t eidolith_cosmo_v4_trace_acoustics(
+    const EidolithCosmoSessionV4 *session,
+    int32_t src_x,
+    int32_t src_y,
+    int32_t dst_x,
+    int32_t dst_y,
+    uint32_t *out_occlusion_milli,
+    uint32_t *out_enclosure_milli,
+    uint32_t *out_occluded_tiles);
+
 #ifdef __cplusplus
 }
 #endif

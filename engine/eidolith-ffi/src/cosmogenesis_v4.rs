@@ -443,3 +443,47 @@ pub unsafe extern "C" fn eidolith_cosmo_v4_pass_digest(
         COSMO_OK
     }) }
 }
+
+/// # Safety
+/// `session` must be valid; non-null output pointers must be aligned and writable.
+#[no_mangle]
+pub unsafe extern "C" fn eidolith_cosmo_v4_trace_acoustics(
+    session: *const EidolithCosmoSessionV4,
+    src_x: i32,
+    src_y: i32,
+    dst_x: i32,
+    dst_y: i32,
+    out_occlusion_milli: *mut u32,
+    out_enclosure_milli: *mut u32,
+    out_occluded_tiles: *mut u32,
+) -> i32 {
+    unsafe { guard(|| {
+        if session.is_null() {
+            return COSMO_ERR_INVALID_INPUT;
+        }
+        let s = &*session;
+        let path = eidolith::resonance_acoustics::trace_acoustic_path(
+            src_x,
+            src_y,
+            dst_x,
+            dst_y,
+            |x, y| {
+                if s.plan.descriptor.contains(x, y) {
+                    CosmoMatter::from_u8(s.effective_matter(x, y)).unwrap_or(CosmoMatter::Air)
+                } else {
+                    CosmoMatter::Air
+                }
+            },
+        );
+        if !out_occlusion_milli.is_null() {
+            *out_occlusion_milli = (path.occlusion_gain * 1000.0).round() as u32;
+        }
+        if !out_enclosure_milli.is_null() {
+            *out_enclosure_milli = (path.enclosure * 1000.0).round() as u32;
+        }
+        if !out_occluded_tiles.is_null() {
+            *out_occluded_tiles = path.occluded_tiles;
+        }
+        COSMO_OK
+    }) }
+}

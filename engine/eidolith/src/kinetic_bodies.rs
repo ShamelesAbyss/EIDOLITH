@@ -257,3 +257,239 @@ pub fn step_bodies_2d(
 
     events
 }
+
+/// Breakable structural link between two body indices in a `RigidBody2D` slice.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BreakableLink {
+    pub body_a: usize,
+    pub body_b: usize,
+    pub rest_len: f32,
+    pub max_tension: f32,
+    pub broken: bool,
+}
+
+/// Enforce spring/distance tension on unbroken links; snaps links when tension
+/// exceeds `max_tension` and emits deterministic fracture contact events.
+pub fn solve_breakable_links(
+    bodies: &mut [RigidBody2D],
+    links: &mut [BreakableLink],
+    stiffness: f32,
+) -> Vec<KineticContactEvent> {
+    let mut events = Vec::new();
+    let k = stiffness.clamp(0.0, 1.0);
+    for link in links.iter_mut() {
+        if link.broken || link.body_a >= bodies.len() || link.body_b >= bodies.len() || link.body_a == link.body_b {
+            continue;
+        }
+        let a = bodies[link.body_a];
+        let b = bodies[link.body_b];
+        let dx = b.x - a.x;
+        let dy = b.y - a.y;
+        let dist = (dx * dx + dy * dy).sqrt().max(1e-5);
+        let stretch = dist - link.rest_len;
+        if stretch.abs() > link.max_tension {
+            link.broken = true;
+            events.push(KineticContactEvent {
+                body_id: a.id ^ b.id,
+                matter: CosmoMatter::Timber,
+                impact_speed: (stretch.abs() * 6.0).clamp(2.0, 16.0),
+                contact_x: ((a.x + b.x) * 0.5).floor() as i32,
+                contact_y: ((a.y + b.y) * 0.5).floor() as i32,
+            });
+            continue;
+        }
+        let nx = dx / dist;
+        let ny = dy / dist;
+        let corr = stretch * 0.5 * k;
+        bodies[link.body_a].x += nx * corr;
+        bodies[link.body_a].y += ny * corr;
+        bodies[link.body_b].x -= nx * corr;
+        bodies[link.body_b].y -= ny * corr;
+    }
+    events
+}
+
+/// Deterministic fixed-step raycast against solid tiles (`max_dist` in tile units).
+pub fn raycast_tiles(
+    ox: f32,
+    oy: f32,
+    dx: f32,
+    dy: f32,
+    max_dist: f32,
+    mut sample_matter: impl FnMut(i32, i32) -> CosmoMatter,
+) -> Option<(i32, i32, CosmoMatter, f32)> {
+    let len = (dx * dx + dy * dy).sqrt();
+    if !len.is_finite() || len < 1e-6 || max_dist <= 0.0 {
+        return None;
+    }
+    let ux = dx / len;
+    let uy = dy / len;
+    let step = 0.25f32;
+    let mut t = 0.0f32;
+    while t <= max_dist {
+        let tx = (ox + ux * t).floor() as i32;
+        let ty = (oy + uy * t).floor() as i32;
+        let m = sample_matter(tx, ty);
+        if is_solid(m) {
+            return Some((tx, ty, m, t));
+        }
+        t += step;
+    }
+    None
+}
+
+/// Axis-aligned sensor zone emitting deduplicated enter/exit transitions.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TriggerZone {
+    pub id: u64,
+    pub x_min: f32,
+    pub y_min: f32,
+    pub x_max: f32,
+    pub y_max: f32,
+}
+
+#[derive(Debug, Clone, Copy, Eq, PartialEq)]
+pub enum TriggerEvent {
+    Enter { zone_id: u64, body_id: u64 },
+    Exit { zone_id: u64, body_id: u64 },
+}
+
+#[derive(Debug, Default)]
+pub struct TriggerTracker {
+    inside: std::collections::BTreeSet<(u64, u64)>,
+}
+
+impl TriggerTracker {
+    pub fn update(&mut self, zones: &[TriggerZone], bodies: &[RigidBody2D]) -> Vec<TriggerEvent> {
+        let mut out = Vec::new();
+        let mut now = std::collections::BTreeSet::new();
+        for z in zones {
+            for b in bodies {
+                if b.x >= z.x_min && b.x <= z.x_max && b.y >= z.y_min && b.y <= z.y_max {
+                    now.insert((z.id, b.id));
+                    if !self.inside.contains(&(z.id, b.id)) {
+                        out.push(TriggerEvent::Enter { zone_id: z.id, body_id: b.id });
+                    }
+                }
+            }
+        }
+        for &(zone_id, body_id) in &self.inside {
+            if !now.contains(&(zone_id, body_id)) {
+                out.push(TriggerEvent::Exit { zone_id, body_id });
+            }
+        }
+        self.inside = now;
+        out
+    }
+}
+
+/// Wake resting bodies within `radius` tiles of a terrain edit so they settle naturally.
+pub fn wake_bodies_near_edit(bodies: &mut [RigidBody2D], edit_x: i32, edit_y: i32, radius: f32) -> usize {
+    let r2 = radius * radius;
+    let mut woken = 0usize;
+    for b in bodies.iter_mut() {
+        let dx = b.x - (edit_x as f32 + 0.5);
+        let dy = b.y - (edit_y as f32 + 0.5);
+        if dx * dx + dy * dy <= r2 && b.on_ground {
+            b.on_ground = false;
+            b.vy = b.vy.max(0.01);
+            woken += 1;
+        }
+    }
+    woken
+}
+
+/// Serialize `RigidBody2D` slice deterministically (`EK2D` v1) for mid-flight save/reopen.
+pub fn serialize_bodies(bodies: &[RigidBody2D]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(12 + bodies.len() * 44);
+    out.extend_from_slice(b"EK2D");
+    out.extend_from_slice(&1u32.to_le_bytes());
+    out.extend_from_slice(&(bodies.len() as u32).to_le_bytes());
+    for b in bodies {
+        out.extend_from_slice(&b.id.to_le_bytes());
+        match b.shape {
+            Shape2D::Aabb { half_w, half_h } => {
+                out.push(0);
+                out.extend_from_slice(&half_w.to_le_bytes());
+                out.extend_from_slice(&half_h.to_le_bytes());
+            }
+            Shape2D::Circle { radius } => {
+                out.push(1);
+                out.extend_from_slice(&radius.to_le_bytes());
+                out.extend_from_slice(&0.0f32.to_le_bytes());
+            }
+        }
+        out.extend_from_slice(&b.x.to_le_bytes());
+        out.extend_from_slice(&b.y.to_le_bytes());
+        out.extend_from_slice(&b.vx.to_le_bytes());
+        out.extend_from_slice(&b.vy.to_le_bytes());
+        out.extend_from_slice(&b.mass.to_le_bytes());
+        out.extend_from_slice(&b.restitution.to_le_bytes());
+        out.extend_from_slice(&b.friction.to_le_bytes());
+        let flags = (u8::from(b.on_ground)) | (u8::from(b.submerged) << 1);
+        out.push(flags);
+    }
+    out
+}
+
+/// Deserialize `EK2D` v1 rigid bodies with strict header/length validation.
+pub fn deserialize_bodies(bytes: &[u8]) -> Result<Vec<RigidBody2D>, &'static str> {
+    const REC: usize = 8 + 1 + 8 + 28 + 1;
+    if bytes.len() < 12 || &bytes[0..4] != b"EK2D" {
+        return Err("invalid EK2D magic or truncated header");
+    }
+    let ver = u32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]);
+    if ver != 1 {
+        return Err("unsupported EK2D version");
+    }
+    let count = u32::from_le_bytes([bytes[8], bytes[9], bytes[10], bytes[11]]) as usize;
+    let expected = count
+        .checked_mul(REC)
+        .and_then(|n| n.checked_add(12))
+        .ok_or("EK2D size overflow")?;
+    if bytes.len() != expected {
+        return Err("EK2D byte length mismatch");
+    }
+    let rd_f32 = |o: usize| f32::from_le_bytes([bytes[o], bytes[o + 1], bytes[o + 2], bytes[o + 3]]);
+    let mut out = Vec::with_capacity(count);
+    for i in 0..count {
+        let mut o = 12 + i * REC;
+        let id = u64::from_le_bytes([
+            bytes[o], bytes[o + 1], bytes[o + 2], bytes[o + 3],
+            bytes[o + 4], bytes[o + 5], bytes[o + 6], bytes[o + 7],
+        ]);
+        o += 8;
+        let kind = bytes[o];
+        o += 1;
+        let p0 = rd_f32(o);
+        let p1 = rd_f32(o + 4);
+        o += 8;
+        let shape = match kind {
+            0 => Shape2D::Aabb { half_w: p0, half_h: p1 },
+            1 => Shape2D::Circle { radius: p0 },
+            _ => return Err("unknown EK2D shape kind"),
+        };
+        let x = rd_f32(o);
+        let y = rd_f32(o + 4);
+        let vx = rd_f32(o + 8);
+        let vy = rd_f32(o + 12);
+        let mass = rd_f32(o + 16);
+        let restitution = rd_f32(o + 20);
+        let friction = rd_f32(o + 24);
+        let flags = bytes[o + 28];
+        out.push(RigidBody2D {
+            id,
+            shape,
+            x,
+            y,
+            vx,
+            vy,
+            mass,
+            restitution,
+            friction,
+            on_ground: (flags & 1) != 0,
+            submerged: (flags & 2) != 0,
+        });
+    }
+    Ok(out)
+}

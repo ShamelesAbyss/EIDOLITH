@@ -92,3 +92,30 @@ fn wav_encoder_emits_valid_riff_wave_header_and_payload() {
     assert_eq!(u32::from_le_bytes([bytes[40], bytes[41], bytes[42], bytes[43]]), expected_data_bytes);
     assert_eq!(bytes.len(), 44 + expected_data_bytes as usize);
 }
+
+#[test]
+fn bus_mixer_deduplicator_and_ambience_bed_behave_deterministically() {
+    use eidolith::resonance_acoustics::{
+        synthesize_ambience_bed, AudioBusId, AudioEventDeduplicator, BusMixer,
+    };
+
+    let bed = synthesize_ambience_bed(0.7, 0.5, 0.8, 400, 12345);
+    assert!(bed.len() == (48_000 * 400 / 1000) * 2);
+    assert!(bed.iter().all(|s| s.is_finite() && s.abs() <= 1.0));
+    assert!(rms(&bed) > 0.005);
+
+    let mut mixer = BusMixer::default();
+    let mut master = vec![0.0f32; bed.len()];
+    mixer.muted[AudioBusId::Ambience as usize] = true;
+    mixer.mix_into(&mut master, AudioBusId::Ambience, &bed);
+    assert!(master.iter().all(|&s| s == 0.0), "muted bus must contribute silence");
+
+    mixer.muted[AudioBusId::Ambience as usize] = false;
+    mixer.mix_into(&mut master, AudioBusId::Ambience, &bed);
+    assert!(rms(&master) > 0.002);
+
+    let mut dedup = AudioEventDeduplicator::new(16);
+    assert!(dedup.admit(9001));
+    assert!(!dedup.admit(9001), "duplicate event ID must be rejected on replay/reload");
+    assert!(dedup.admit(9002));
+}

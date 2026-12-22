@@ -281,3 +281,140 @@ pub fn write_pcm16_wav(path: &Path, stereo_samples: &[f32], sample_rate: u32) ->
     f.write_all(&pcm_bytes)?;
     Ok(())
 }
+
+/// Logical mixing buses for engine-neutral audio routing.
+#[derive(Debug, Clone, Copy, Eq, PartialEq)]
+pub enum AudioBusId {
+    Master = 0,
+    Music = 1,
+    Ambience = 2,
+    WorldSfx = 3,
+    Ui = 4,
+    Voice = 5,
+}
+
+/// Deterministic 6-bus stereo mixer with per-bus gain, mute, and soft `tanh` headroom limiter.
+#[derive(Debug, Clone)]
+pub struct BusMixer {
+    pub gains: [f32; 6],
+    pub muted: [bool; 6],
+}
+
+impl Default for BusMixer {
+    fn default() -> Self {
+        Self {
+            gains: [1.0, 0.75, 0.80, 0.95, 0.70, 0.90],
+            muted: [false; 6],
+        }
+    }
+}
+
+impl BusMixer {
+    pub fn effective_gain(&self, bus: AudioBusId) -> f32 {
+        if self.muted[AudioBusId::Master as usize] || self.muted[bus as usize] {
+            return 0.0;
+        }
+        (self.gains[AudioBusId::Master as usize] * self.gains[bus as usize]).clamp(0.0, 2.0)
+    }
+
+    /// Mix a bus stem into `master_stereo` (interleaved `[L, R, ...]`) with click-free
+    /// linear ramp-in over the first 64 samples and soft limiting.
+    pub fn mix_into(&self, master_stereo: &mut [f32], bus: AudioBusId, stem: &[f32]) {
+        let g = self.effective_gain(bus);
+        if g <= 0.0 {
+            return;
+        }
+        let n = master_stereo.len().min(stem.len());
+        let ramp_len = 128usize.min(n);
+        for i in 0..n {
+            let ramp = if i < ramp_len { i as f32 / ramp_len as f32 } else { 1.0 };
+            let sum = master_stereo[i] + stem[i] * g * ramp;
+            master_stereo[i] = sum.tanh();
+        }
+    }
+}
+
+/// Bounded ring deduplicator preventing duplicate sounds on reload or replay.
+#[derive(Debug, Clone)]
+pub struct AudioEventDeduplicator {
+    ring: Vec<u64>,
+    cursor: usize,
+}
+
+impl AudioEventDeduplicator {
+    pub fn new(capacity: usize) -> Self {
+        Self {
+            ring: Vec::with_capacity(capacity.max(8)),
+            cursor: 0,
+        }
+    }
+
+    /// Returns `true` if `event_id` is new and should play; `false` if already seen.
+    pub fn admit(&mut self, event_id: u64) -> bool {
+        if self.ring.contains(&event_id) {
+            return false;
+        }
+        let cap = self.ring.capacity();
+        if self.ring.len() < cap {
+            self.ring.push(event_id);
+        } else {
+            self.ring[self.cursor] = event_id;
+            self.cursor = (self.cursor + 1) % cap;
+        }
+        true
+    }
+}
+
+/// Synthesize a smooth, click-free stereo ambient soundscape bed combining
+/// open wind, subterranean water stream, and cavern resonance.
+pub fn synthesize_ambience_bed(
+    enclosure: f32,
+    wind_intensity: f32,
+    water_proximity: f32,
+    duration_ms: u32,
+    seed: u64,
+) -> Vec<f32> {
+    let frames = ((u64::from(ACOUSTIC_SAMPLE_RATE) * u64::from(duration_ms)) / 1000) as usize;
+    let sr = ACOUSTIC_SAMPLE_RATE as f32;
+    let encl = enclosure.clamp(0.0, 1.0);
+    let wind = wind_intensity.clamp(0.0, 1.0) * (1.0 - encl * 0.65);
+    let water = water_proximity.clamp(0.0, 1.0);
+
+    let mut rng_l = seed ^ 0x51A7_0001;
+    let mut rng_r = seed ^ 0x51A7_0002;
+    let mut lp_wind_l = 0.0f32;
+    let mut lp_wind_r = 0.0f32;
+    let mut lp_water_l = 0.0f32;
+    let mut lp_water_r = 0.0f32;
+    let fade_frames = (sr * 0.04) as usize;
+
+    let mut out = Vec::with_capacity(frames * 2);
+    for i in 0..frames {
+        let t = i as f32 / sr;
+        let swell = 0.65 + 0.35 * (TAU * 0.22 * t).sin();
+        let fade_in = if i < fade_frames { i as f32 / fade_frames as f32 } else { 1.0 };
+        let fade_out = if i + fade_frames > frames {
+            frames.saturating_sub(i) as f32 / fade_frames as f32
+        } else {
+            1.0
+        };
+        let env = fade_in * fade_out;
+
+        // Soft filtered wind
+        lp_wind_l += 0.018 * (next_noise(&mut rng_l) - lp_wind_l);
+        lp_wind_r += 0.018 * (next_noise(&mut rng_r) - lp_wind_r);
+
+        // Brighter rushing water shimmer
+        lp_water_l += 0.11 * (next_noise(&mut rng_l) - lp_water_l);
+        lp_water_r += 0.11 * (next_noise(&mut rng_r) - lp_water_r);
+
+        // Subtle subterranean drone proportional to cavern enclosure
+        let hum = (TAU * 58.0 * t).sin() * 0.03 * encl + (TAU * 87.0 * t).sin() * 0.015 * encl;
+
+        let l = (lp_wind_l * wind * swell * 0.35 + lp_water_l * water * 0.18 + hum) * env;
+        let r = (lp_wind_r * wind * swell * 0.35 + lp_water_r * water * 0.18 + hum) * env;
+        out.push(l.tanh());
+        out.push(r.tanh());
+    }
+    out
+}

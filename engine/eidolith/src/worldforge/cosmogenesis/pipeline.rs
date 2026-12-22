@@ -218,7 +218,9 @@ pub fn sample_cosmo_matter(plan: &WorldPlan, x: i32, y: i32) -> CosmoMatter {
 
     // Pass 19: Deep Furnace thermal domain (varied vents, cooler ribs, magma pockets — NO flat stripe!)
     let heat = plan.heat_at(x, y);
-    if y > plan.height * 3 / 4 {
+    let thermal_wave = (lattice_noise(plan.fingerprint, DOMAIN_THERMAL, x, 0, 96, 1, 7) - 2048) / 96;
+    let furnace_ceiling = (plan.height * 3 / 4) + thermal_wave;
+    if y > furnace_ceiling {
         let pocket = lattice_noise(plan.fingerprint, DOMAIN_THERMAL, x, y, 28, 22, 1);
         if heat > 2900 && pocket > 2500 {
             return CosmoMatter::Lava;

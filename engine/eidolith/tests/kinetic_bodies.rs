@@ -117,3 +117,50 @@ fn fluid_buoyancy_floats_light_body_upward() {
     }
     assert!(floater[0].y < 5.5, "buoyant body should rise toward water surface, got y={}", floater[0].y);
 }
+
+#[test]
+fn breakable_links_raycast_triggers_wake_and_ek2d_roundtrip() {
+    use eidolith::kinetic_bodies::{
+        deserialize_bodies, raycast_tiles, serialize_bodies, solve_breakable_links,
+        wake_bodies_near_edit, BreakableLink, TriggerEvent, TriggerTracker, TriggerZone,
+    };
+
+    // 1. Breakable link fractures when stretched beyond max_tension
+    let mut pair = vec![
+        RigidBody2D {
+            id: 1, shape: Shape2D::Aabb { half_w: 0.4, half_h: 0.4 },
+            x: 0.0, y: 0.0, vx: 0.0, vy: 0.0, mass: 1.0, restitution: 0.0, friction: 0.5,
+            on_ground: true, submerged: false,
+        },
+        RigidBody2D {
+            id: 2, shape: Shape2D::Aabb { half_w: 0.4, half_h: 0.4 },
+            x: 3.5, y: 0.0, vx: 0.0, vy: 0.0, mass: 1.0, restitution: 0.0, friction: 0.5,
+            on_ground: false, submerged: false,
+        },
+    ];
+    let mut links = vec![BreakableLink { body_a: 0, body_b: 1, rest_len: 1.0, max_tension: 1.2, broken: false }];
+    let fx = solve_breakable_links(&mut pair, &mut links, 0.5);
+    assert!(links[0].broken && fx.len() == 1);
+
+    // 2. Raycast hits nearest solid tile
+    let hit = raycast_tiles(0.5, 0.5, 1.0, 0.0, 20.0, |x, _| {
+        if x >= 7 { CosmoMatter::Basalt } else { CosmoMatter::Air }
+    });
+    assert!(matches!(hit, Some((7, _, CosmoMatter::Basalt, _))));
+
+    // 3. Deduplicated TriggerZone enter/exit
+    let zones = [TriggerZone { id: 9, x_min: -1.0, y_min: -1.0, x_max: 1.0, y_max: 1.0 }];
+    let mut tracker = TriggerTracker::default();
+    assert_eq!(tracker.update(&zones, &pair[..1]), vec![TriggerEvent::Enter { zone_id: 9, body_id: 1 }]);
+    assert!(tracker.update(&zones, &pair[..1]).is_empty(), "must not duplicate Enter");
+    pair[0].x = 5.0;
+    assert_eq!(tracker.update(&zones, &pair[..1]), vec![TriggerEvent::Exit { zone_id: 9, body_id: 1 }]);
+
+    // 4. Wake resting body near edit + EK2D save/reopen bit-parity
+    assert_eq!(wake_bodies_near_edit(&mut pair, 5, 0, 2.0), 1);
+    assert!(!pair[0].on_ground);
+    let encoded = serialize_bodies(&pair);
+    let decoded = deserialize_bodies(&encoded).expect("valid EK2D");
+    assert_eq!(decoded, pair);
+    assert!(deserialize_bodies(b"NOPE").is_err());
+}
