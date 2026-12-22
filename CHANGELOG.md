@@ -1,5 +1,35 @@
 # Changelog
 
+## 0.2.0 — Convergence
+
+Consolidates **WorldForge VI (Cosmogenesis)** (PR #6) and **WorldForge VII (Overdrive)** (PR #7) onto the animated Eclipse `main` baseline into one coherent standalone engine release, resolving all eight Convergence audit findings (A–H).
+
+### Added & Consolidated
+- **WorldForge VI — Cosmogenesis (`eidolith::worldforge::cosmogenesis`):**
+  - Canonical `ECDS` v1 `WorldDescriptor` supporting all 7 sizes (`Tiny` through `Titanic`), signed 64-bit seeds (including `-71432969`, `i64::MIN`, `i64::MAX`), canonical modifier bitfields, and twin world-ID isolation.
+  - Bounded `WorldPlan` across 512+ seeds (`<= 12,752 B` on `Titanic`), asymmetric coasts, sky archipelago, deep furnace, 4 void mechanisms + solid-rock control, 5 subsurface habitats, multi-chunk structure reservations, and `32` `CosmoMatter` definitions.
+  - 35-stage generation pipeline specification with transitive halo computation and genuinely progressive `execute_staged_rect()` / `PassInspector` stage digests and tile-diff tracking (Audit A).
+  - Fixed-step `AlchemySolver` with exact integer conservation, 11 material interaction studies, cross-page exactly-once transfer protocol, bounded `SupportGraph`, anti-tunneling swept `RigidBody`, flora/fauna/hint-walker behaviors, and causal DAG attribution.
+  - Opt-in **`EHS2`** atomic commit store (`eidolith-horizon::cosmo_store`) with crash recovery between staging and `CURRENT_EHS2`, CRC/truncation/version/magic fault guards, and explicit lossy-downgrade refusal.
+  - Opt-in **`cosmogenesis-v4`** C ABI & C++17 RAII wrapper (`eidolith_cosmogenesis_v4.h`, `eidolith_cosmogenesis.hpp`) plus isolated `native/cosmogenesis-cpp` reference probe and second detached client.
+  - Experimental **`OpenFrontier`** (±950M origin rebasing) and standalone **`eidolith-cosmogenesis-3d`** brick mesh/seam feasibility prototype (excluded from 2D Android builds).
+- **WorldForge VII — Overdrive (`eidolith::worldforge::overdrive`):**
+  - `RevisionedViewCache` (stationary no-op, 1-tile strip scroll, world-switch rebuild) and `FlightRecorder` (bounded pre-stall ring buffer), now actively wired into `EidolithCosmoSessionV4` (Audit G/H; cache cleared on `EHS2` load).
+  - True incremental RGB `LightingField` (`apply_emitter_added`, `apply_emitter_removed`, `apply_tile_changed`) verified bit-for-bit against `rebuild_reference()` (Audit B).
+  - `ActiveAlchemySolver` with incremental `tracked_mass`, reusable `batch_scratch`, stack-allocated neighbor targets, zero per-tick sleeping-rock scans, and independent `audit_mass_exact()` (Audit C).
+  - Schedule-invariant `EcologySim` (`advance_to()` steps tick-by-tick without lossy `.min(16)` clamping; reload-idempotent) (Audit D).
+  - `broken_ridge` natural site discovery paired with explicit `run_broken_ridge_synthetic_fixture()` and `run_broken_ridge_on_generated_world()` against real `WorldPlan` terrain (Audit E).
+  - `overdrive_10k_survey` negative control replaced with genuine `side_balance_passes()` detector rejecting a forced `(1000, 0)` bias (Audit F).
+  - Desktop Vulkan compute shader verification (`native/overdrive-vk/cosmo_vk_verify.cpp` dispatching `cosmo_render.comp.spv` with pixel readback) and `verify_10m_overdrive` 10-million-edit cold-process harness.
+- **Horizon Lab (`versionCode = 5`, `versionName = "0.2.0-convergence"`):**
+  - Preserves PR #5 quarter-turn rotation repair, adds 32-material `renderCosmoVulkanFrame` with persistent scratch buffers, `fence_in_flight` guard, `sem_done_per_image`, `handleLock`, monotonic rate guard (`warming up` until valid window), API 35 insets, and 8 connected destinations.
+  - **Note:** QA APK signing (`eidolith-horizon-lab-qa.jks`) remains `BLOCKED_EXTERNAL` (password not configured on build host); unsigned APK verification passes 16 KiB ZIP/ELF alignment and JNI export checks.
+
+### Compatibility
+- `WorldForgeV1`, `Horizon v2`, `EHS1`, legacy `WorldSession` (`MAX_EDITS = 262,144`), and `vesperwake-adapter` remain unchanged and explicitly selectable.
+- Engine semver is unified at `0.2.0`; `cosmo-v4` ABI version is `4`; `EHS2` store version is `2`; Horizon Lab `versionCode` remains monotonically non-decreasing (`5`).
+- See [Convergence acceptance](docs/convergence-acceptance.md) and [v0.2.0 release notes](docs/release-v0.2.0.md) for exact verified commands, benchmarks, and remaining external gates.
+
 ## 0.1.0 — The Long Horizon
 
 First official public release of the standalone EIDOLITH engine, consolidating WorldForge I–IV, the Vulkan Observatory, multi-platform developer SDKs, and the Android Horizon Lab app.

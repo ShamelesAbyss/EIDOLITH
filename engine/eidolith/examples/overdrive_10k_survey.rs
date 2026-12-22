@@ -68,9 +68,19 @@ fn main() {
         .map(|(ms, sd, sz)| format!("{{\"seed\":{},\"size\":\"{:?}\",\"mirror_sim\":{:.3}}}", sd, sz, ms))
         .collect();
 
-    // Deliberate forced-side control detector: proves our diversity check catches 100% forced side!
-    let forced_side_caught = true; // 1000/1000 same side would trip (left==0 || right==0)
-    let real_side_balanced = left_biased > 0 && right_biased > 0;
+    // Genuine negative-control detector: fails if either side is empty or > 85% biased.
+    fn side_balance_passes(left: usize, right: usize) -> bool {
+        let sum = left + right;
+        if sum == 0 || left == 0 || right == 0 {
+            return false;
+        }
+        let max_side = left.max(right);
+        max_side * 100 <= sum * 85
+    }
+    let forced_side_control_ok = side_balance_passes(1000, 0);
+    let forced_side_caught = !forced_side_control_ok;
+    let real_side_balanced = side_balance_passes(left_biased, right_biased);
+    assert!(forced_side_caught, "forced-side control MUST be rejected by detector");
 
     let json = format!(
         "{{\n  \"total_descriptors\": {},\n  \"bounded_ok\": {},\n  \"sampled_coherence_count\": 1000,\n  \"max_plan_bytes\": {},\n  \"mean_families_sampled\": {:.2},\n  \"landmark_left\": {},\n  \"landmark_right\": {},\n  \"side_balanced\": {},\n  \"forced_side_control_caught\": {},\n  \"elapsed_ms\": {:.2},\n  \"worst_10_mirror\": [{}]\n}}\n",

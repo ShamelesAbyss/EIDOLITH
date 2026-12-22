@@ -6,11 +6,14 @@ use eidolith::worldforge::cosmogenesis::materials::CosmoMatter;
 use eidolith::worldforge::cosmogenesis::pipeline::{sample_cosmo_matter, PassInspector};
 use eidolith::worldforge::cosmogenesis::plan::WorldPlan;
 use eidolith::worldforge::cosmogenesis::{AlchemyConfig, AlchemySolver, FineCell};
+use eidolith::worldforge::overdrive::{FlightEvent, FlightRecorder, RevisionedViewCache, ViewCacheKey};
 use eidolith_horizon::cosmo_store::{CosmoStore, CosmoWorldState};
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::ffi::CStr;
 use std::os::raw::c_char;
 use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::time::Instant;
 
 pub const COSMO_V4_ABI_VERSION: u32 = 4;
 pub const COSMO_OK: i32 = 0;
@@ -73,6 +76,9 @@ pub struct EidolithCosmoSessionV4 {
     edits: BTreeMap<(i32, i32), u8>,
     solver: AlchemySolver,
     revision: u64,
+    view_cache: RefCell<Option<RevisionedViewCache>>,
+    flight_recorder: RefCell<FlightRecorder>,
+    frame_counter: RefCell<u64>,
 }
 
 impl EidolithCosmoSessionV4 {
@@ -127,6 +133,9 @@ pub unsafe extern "C" fn eidolith_cosmo_v4_open(
             edits: BTreeMap::new(),
             solver: AlchemySolver::new(AlchemyConfig::default()),
             revision: 0,
+            view_cache: RefCell::new(None),
+            flight_recorder: RefCell::new(FlightRecorder::new(64, 100_000)),
+            frame_counter: RefCell::new(0),
         });
         *out_session = Box::into_raw(session);
         COSMO_OK
@@ -238,19 +247,46 @@ pub unsafe extern "C" fn eidolith_cosmo_v4_sample_rect_matter(
             return COSMO_ERR_SHORT_BUFFER;
         }
         let s = &*session;
+        let t0 = Instant::now();
         let dst = std::slice::from_raw_parts_mut(out_matter, total);
-        for dy in 0..height {
-            let y = top.saturating_add(dy as i32);
-            for dx in 0..width {
-                let x = left.saturating_add(dx as i32);
-                let idx = (dy as usize) * (width as usize) + (dx as usize);
-                dst[idx] = if s.plan.descriptor.contains(x, y) {
+        let w = width as usize;
+        let h = height as usize;
+        let mut vc_opt = s.view_cache.borrow_mut();
+        let needs_new = match vc_opt.as_ref() {
+            Some(vc) => vc.width != w || vc.height != h,
+            None => true,
+        };
+        if needs_new {
+            *vc_opt = Some(RevisionedViewCache::new(w, h));
+        }
+        if let Some(vc) = vc_opt.as_mut() {
+            let key = ViewCacheKey {
+                world_id: s.world_id,
+                session_gen: 1,
+                content_rev: s.revision,
+            };
+            vc.update(key, left, top, |x, y| {
+                if s.plan.descriptor.contains(x, y) {
                     s.effective_matter(x, y)
                 } else {
                     255
-                };
-            }
+                }
+            });
+            dst.copy_from_slice(vc.cells());
         }
+        let mut fc = s.frame_counter.borrow_mut();
+        *fc = fc.saturating_add(1);
+        s.flight_recorder.borrow_mut().record(FlightEvent {
+            frame_id: *fc,
+            world_tag: u32::from(s.world_id[15]),
+            session_gen: 1,
+            frame_us: t0.elapsed().as_micros() as u64,
+            gpu_us: 0,
+            bytes_uploaded: total as u64,
+            draw_or_dispatch_count: 1,
+            missing_tiles: 0,
+            swapchain_recreations: 0,
+        });
         COSMO_OK
     }) }
 }
@@ -377,6 +413,7 @@ pub unsafe extern "C" fn eidolith_cosmo_v4_load_ehs2(
         s.edits = st.tile_edits;
         s.revision = st.revision;
         s.solver.tick = st.sim_tick;
+        s.view_cache.borrow_mut().take();
         COSMO_OK
     }) }
 }

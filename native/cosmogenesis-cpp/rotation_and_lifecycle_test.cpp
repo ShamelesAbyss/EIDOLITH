@@ -122,9 +122,10 @@ int main() {
 
     // 3. Concurrent lifetime-safety test across 4 threads (render/save/switch/destroy)
     HandleSlot slot;
-    std::atomic<bool> stop{false};
+    std::atomic<bool> stop{false}, reader_ready{false};
     std::atomic<uint64_t> reads{0}, switches{0};
     std::thread switcher([&]() {
+        while (!reader_ready.load()) { std::this_thread::yield(); }
         for (int i = 0; i < 200; ++i) {
             std::lock_guard<std::mutex> lk(slot.mu);
             slot.alive = false;
@@ -135,9 +136,10 @@ int main() {
         stop = true;
     });
     std::thread reader([&]() {
-        while (!stop.load()) {
+        while (!stop.load() || reads.load() == 0) {
             std::lock_guard<std::mutex> lk(slot.mu);
             if (slot.alive) { reads++; }
+            reader_ready.store(true);
         }
     });
     switcher.join();

@@ -45,7 +45,7 @@ android {
         minSdk = 26
         targetSdk = 35
         versionCode = 5
-        versionName = "0.3.0-cosmogenesis"
+        versionName = "0.2.0-convergence"
         ndk { abiFilters += abi }
         externalNativeBuild {
             cmake {
