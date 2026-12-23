@@ -1,0 +1,7 @@
+cmake_minimum_required(VERSION 3.22)
+project(eidolith_rupture LANGUAGES CXX)
+add_library(rupture SHARED rupture_jni.cpp)
+target_compile_features(rupture PRIVATE cxx_std_17)
+target_compile_options(rupture PRIVATE -Wall -Wextra -Werror)
+target_link_options(rupture PRIVATE "-Wl,-z,max-page-size=16384" "-Wl,--exclude-libs,ALL")
+target_link_libraries(rupture PRIVATE "${RUPTURE_RUST_LIB}" log android dl m)

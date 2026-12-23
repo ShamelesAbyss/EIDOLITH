@@ -43,9 +43,42 @@ pub struct ExpeditionResult {
     pub stereo_audio: Vec<f32>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExpeditionPhase { Survey, Flow, Structure, Settled }
+
+/// Read-only observation of the actual solver state at a sampled engine step.
+pub struct ExpeditionObservation<'a> {
+    pub phase: ExpeditionPhase,
+    pub step: u32,
+    pub x0: i32,
+    pub y0: i32,
+    pub width: usize,
+    pub height: usize,
+    pub plug: (i32, i32),
+    pub water_initial: usize,
+    pub water_remaining: usize,
+    pub link_fractured: bool,
+    pub bodies: &'a [RigidBody2D],
+    pub grazer: &'a AiActor,
+    pub solver: &'a AlchemySolver,
+    pub lumen_rgb: &'a [u8],
+}
+
 pub fn run_infinitum_expedition(seed: i64, size: Size, cut_plug: bool) -> ExpeditionResult {
-    let site = discover_broken_ridge_seed(seed, 64, size)
-        .expect("should discover natural perched reservoir site");
+    run_observed(seed, size, cut_plug, None).expect("should discover natural perched reservoir site")
+}
+
+pub fn observe_infinitum_expedition(
+    seed: i64, size: Size, cut_plug: bool, observe: &mut dyn FnMut(ExpeditionObservation<'_>),
+) -> Option<ExpeditionResult> {
+    run_observed(seed, size, cut_plug, Some(observe))
+}
+
+fn run_observed(
+    seed: i64, size: Size, cut_plug: bool,
+    mut observe: Option<&mut dyn FnMut(ExpeditionObservation<'_>)>,
+) -> Option<ExpeditionResult> {
+    let site = discover_broken_ridge_seed(seed, 64, size)?;
     let plan = WorldPlan::build(WorldDescriptor::new(size, site.seed, ModifierFlags::FAULT_SEASON));
 
     let width = 128usize;
@@ -137,6 +170,28 @@ pub fn run_infinitum_expedition(seed: i64, size: Size, cut_plug: bool) -> Expedi
         patch_id: 1, moisture: 550, light: 780, nutrients: 500, canopy: 400, biomass: 120, dormant: false, last_tick: 0,
     });
 
+    macro_rules! sample {
+        ($phase:expr, $step:expr, $light:expr) => {
+            if let Some(view) = observe.as_deref_mut() {
+                view(ExpeditionObservation {
+                    phase: $phase,
+                    step: $step,
+                    x0, y0, width, height,
+                    plug: (site.plug_x, site.plug_y),
+                    water_initial: initial_water.len(),
+                    water_remaining: initial_water.iter()
+                        .filter(|&&(x, y)| solver.get_cell(x, y).matter == CosmoMatter::Water)
+                        .count(),
+                    link_fractured: links[0].broken,
+                    bodies: &bodies,
+                    grazer: &grazer,
+                    solver: &solver,
+                    lumen_rgb: $light,
+                });
+            }
+        };
+    }
+    sample!(ExpeditionPhase::Survey, 0, &before_rgb);
     let mut events = vec!["discovered_real_worldplan_site"];
     let mut cut_coords = Vec::new();
     if cut_plug {
@@ -172,8 +227,14 @@ pub fn run_infinitum_expedition(seed: i64, size: Size, cut_plug: bool) -> Expedi
     let lighting_parity_exact = inc_light.snapshot() == ref_light.snapshot();
 
     // Advance Alchemy, Kinetics (natural gravity fall after support removal!), Biosphere & AI
-    for _ in 0..10 {
+    let observed_light = observe.is_some().then(||
+        render_lit_cross_section_rgb(&plan, &inc_light, x0, y0, width, height, 0.48));
+    sample!(ExpeditionPhase::Flow, 0, observed_light.as_deref().unwrap_or(&before_rgb));
+    for step in 1..=10 {
         solver.step();
+        if step % 2 == 0 {
+            sample!(ExpeditionPhase::Flow, step, observed_light.as_deref().unwrap_or(&before_rgb));
+        }
     }
     let air_floor = |wx: i32, wy: i32| {
         if wy == site.plug_y - 1 && (wx == site.plug_x || wx == site.plug_x + 2) {
@@ -191,17 +252,21 @@ pub fn run_infinitum_expedition(seed: i64, size: Size, cut_plug: bool) -> Expedi
         }
     };
     let mut kinetic_events = Vec::new();
-    for _ in 0..45 {
+    for step in 1..=45 {
         let mut ev = step_bodies_2d(&mut bodies, 1.0 / 60.0, 26.0, air_floor);
         kinetic_events.append(&mut ev);
         let mut fx = solve_breakable_links(&mut bodies, &mut links, 0.08);
         kinetic_events.append(&mut fx);
+        if step % 5 == 0 {
+            sample!(ExpeditionPhase::Structure, step, observed_light.as_deref().unwrap_or(&before_rgb));
+        }
     }
     if links[0].broken {
         events.push("timber_support_fractured");
     }
     grazer.tick(|x, y| solver.get_cell(x, y).matter, &[]);
     eco.advance_to(8);
+    sample!(ExpeditionPhase::Settled, 45, observed_light.as_deref().unwrap_or(&before_rgb));
 
     let remaining_water = initial_water
         .iter()
@@ -237,7 +302,8 @@ pub fn run_infinitum_expedition(seed: i64, size: Size, cut_plug: bool) -> Expedi
     }
 
     // Build after RGB frame reflecting cut tiles directly
-    let mut after_rgb = render_lit_cross_section_rgb(&plan, &inc_light, x0, y0, width, height, 0.48);
+    let mut after_rgb = observed_light.unwrap_or_else(||
+        render_lit_cross_section_rgb(&plan, &inc_light, x0, y0, width, height, 0.48));
     if cut_plug {
         for &(cx, cy) in &cut_coords {
             if cx >= x0 && cx < x0 + width as i32 && cy >= y0 && cy < y0 + height as i32 {
@@ -251,7 +317,7 @@ pub fn run_infinitum_expedition(seed: i64, size: Size, cut_plug: bool) -> Expedi
         }
     }
 
-    ExpeditionResult {
+    Some(ExpeditionResult {
         seed: site.seed,
         cut_plug,
         water_drained,
@@ -265,5 +331,5 @@ pub fn run_infinitum_expedition(seed: i64, size: Size, cut_plug: bool) -> Expedi
         width,
         height,
         stereo_audio: master,
-    }
+    })
 }
