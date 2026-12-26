@@ -8,13 +8,19 @@
 
 **Carve a staircase across a region boundary. Breach a wet-clay bank beneath a perched lake. Watch the timber span fracture, the light flood in, and the sound echo down the cavern.** Travel thousands of tiles away, close the process, and return — every change is still yours while a same-seed twin remains untouched.
 
+**[EIDOLITH v0.4.0 · LEVIATHAN](docs/release-v0.4.0.md)** adds swept multi-projectile collision, melee and parry resolution, articulated bosses, tiered creature AI and reactive terrain. [Run the C11 host](engine/eidolith-ffi/tests/leviathan_v1.c) or measure a scenario with `cargo run --manifest-path engine/eidolith/Cargo.toml --release --example leviathan_benchmark_suite`. These benchmarks measure host simulation time. Physical Android presentation remains unmeasured.
+
 EIDOLITH **`v0.3.0 | INFINITUM`** builds on **`v0.2.0 | CONVERGENCE`** with **Lumen** atmosphere & material shading, **Resonance** terrain-occluded acoustics & audio bus mixing, **Kinetics 2D** rigid-body swept CCD, **Creator Content Packs**, a **coupled end-to-end expedition**, and **Universalis U1/U2/U3** 3D volumetric meshing, multi-LOD & cube-sphere coordinates — all zero-external-dependency Rust with portable C11/C++17 SDKs.
 
 <p align="center"><img src="docs/brand/eclipse.jpg" width="100%" alt="Eclipse, EIDOLITH brand artwork of a crystal suspended over a lake between two auroras"><br><sub>ECLIPSE &nbsp; / &nbsp; Brand artwork · <a href="#visual-gallery">See real engine output ↓</a></sub></p>
 
 ## Downloads
 
-**[v0.3.0 · INFINITUM](https://github.com/ShamelesAbyss/EIDOLITH/releases/tag/v0.3.0)** is the latest stable public release. ([`v0.2.0 · CONVERGENCE`](https://github.com/ShamelesAbyss/EIDOLITH/releases/tag/v0.2.0) remains immutable.)
+[LEVIATHAN source and SDK releases](https://github.com/ShamelesAbyss/EIDOLITH/releases) · [C API](engine/eidolith-ffi/include/eidolith_leviathan_v1.h) · [Host measurements](docs/release-v0.4.0.md)
+
+### Previous packages
+
+**[v0.3.0 · INFINITUM](https://github.com/ShamelesAbyss/EIDOLITH/releases/tag/v0.3.0)** remains available for hosts using the previous SDK. ([`v0.2.0 · CONVERGENCE`](https://github.com/ShamelesAbyss/EIDOLITH/releases/tag/v0.2.0) remains immutable.)
 
 | Start here | Package |
 | --- | --- |
@@ -117,3 +123,13 @@ EIDOLITH began in [Vesperwake at 7c798f1](https://github.com/ShamelesAbyss/Vespe
 <img src="docs/brand/nadir.svg" width="100%" alt="Shameless Abyss">
 
 <p align="center"><i>In loving memory of <a href="https://github.com/ShamelesAbyss/Ashlan-Eternal-Memory">Ashlan Haley Rapponotti</a></i><br>June 21, 2003 · November 13, 2026</p>
+
+### In Loving Memory of Ashlan Haley Rapponotti
+
+*June 21, 2003 – November 13, 2026*
+
+For the beautiful woman who listened to my passions, believed in me, and made my world a happier place simply by being part of it.
+
+Every creation, every discovery, and every milestone reached carries a piece of my heart dedicated to you.
+
+**Forever loved. Forever missed. Forever remembered.** 💜
