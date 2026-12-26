@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.5.0 — Noosphere
+
+Extends EIDOLITH `v0.4.0 — LEVIATHAN` with six coordinated, pure safe Rust (`#![forbid(unsafe_code)]`, zero external crates, MSRV `1.70+`) subsystems for evolving worlds and adaptive artificial minds, plus the additive `eidolith_noosphere_v1` C11/C++17 SDK. Preserves all prior LEVIATHAN modules, ABIs, and PR #10 Phase 1 primitives.
+
+### Added
+- **CORTEX (`eidolith::cortex`):** Shared immutable CSR network templates, contiguous per-agent state slabs, generation-checked handles (`world_id` tagged), `Dense`/`SparseCsr` bit-exact parity, deterministic `1/2/4/8`-thread batch inference, bounded three-factor reward-modulated Hebbian eligibility-trace learning, and snapshot/restore roundtrips.
+- **HYPERION (`eidolith::hyperion`):** Persistent bounded `HyperionExecutor` worker pool (`6.0×` faster than per-call scoped threads at `8t` on `16,384` items with exact hash parity) and 8-phase deterministic `HyperionWorld` with stable 64-bit `EntityId`, atomic cross-chunk migrations, bounded spatial queries, fairness aging, sorted cross-region mailboxes, `4096×4096` addressable worlds, and explicit `Full/Reduced/Dormant/RegionalAggregate` counts.
+- **HEREDITAS (`eidolith::hereditas` v2 additive):** Versioned `GenomeSchema` (numeric + categorical + dominance rules), `NeuralGenomeDescriptor`, deterministic `express_phenotype`, asexual/sexual recombination, `LineageRegistry`, `DiversitySummary`, and `ResearchFitnessHarness`.
+- **MNEMOSYNE (`eidolith::mnemosyne`):** Six bounded typed memory banks (working, spatial, associative, episodic, social, skill), strict privacy boundary, range-checked social transfer, `MNM1` v2 codec with legacy `v1 → v2` migration, `BRN1`/`GEN1`/`ENCP` packaging, CRC-32 integrity validation, transactional restore, and cross-platform atomic file commits.
+- **BIOSPHERE II (`eidolith::biosphere_v2`):** Explicit `TopologyMode::{TopDownElevation, SideViewGravity}`, lazy `4096×4096` sparse chunks, exact integer water conservation ledger, double-buffered cross-chunk flux, fire/lava/ice/regrowth, protected structures, sensing queries, `BSP2` sparse delta codec (`8,799 B` invariant across `256²..4096²`), and strictly read-only render snapshots.
+- **SYNAPSE (`eidolith::synapse`):** Strictly read-only `NeuralSnapshot`, `SimulationTelemetrySnapshot` (`+12.2%` overhead with sampled full hash, exact disabled==enabled state hash parity), bounded `GraphPacket` + LUMEN II `OverlayQuad` projection, `HeatmapPacket`, fixed-capacity `FlightRecorder`, and JSON/CSV exporters.
+- **Additive C11/C++17 SDK (`eidolith_noosphere_v1`):** `eidolith_noosphere_v1.h`, `eidolith_noosphere.hpp`, `src/noosphere_v1.rs`, C11/C++17 conformance tests, and Android ARM64 `libeidolith_ffi.a` (`HAS_NOOSPHERE_SYMBOL=1`, `HAS_LEVIATHAN_SYMBOL=1`, `HAS_3D_SYMBOLS=0`).
+- **Examples & Grand Trials:** `noosphere_quickstart_examples`, `noosphere_civilization_scenario`, `noosphere_tactical_alife_scenario`, `noosphere_grand_trials` (N01–N08), and `tests/noosphere_integrated.rs`.
+
 ## 0.4.0 — Leviathan
 
 Expands EIDOLITH with eight pure safe Rust (`#![forbid(unsafe_code)]`, zero external crates, MSRV 1.70+) reusable simulation subsystems, deterministic `std::thread::scope` parallelism, upgraded LUMEN II Vulkan shaders (`kMaxOverlayQuads = 16,384`), and the additive `eidolith_leviathan_v1.h` C ABI.

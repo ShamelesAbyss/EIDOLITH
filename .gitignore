@@ -11,3 +11,4 @@ local.properties
 *.ppm
 .env
 .env.*
+sdk-stage/
