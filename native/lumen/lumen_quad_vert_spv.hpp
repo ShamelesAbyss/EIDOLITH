@@ -81,4 +81,5 @@ inline constexpr uint32_t kLumenQuadVertSpv[] = {
     0x0000001bu, 0x000100fdu, 0x00010038u,
 };
 inline constexpr size_t kLumenQuadVertSpvWords = sizeof(kLumenQuadVertSpv) / sizeof(kLumenQuadVertSpv[0]);
+inline constexpr size_t kLumenQuadVertSpvSizeBytes = sizeof(kLumenQuadVertSpv);
 } // namespace eidolith::lumen
