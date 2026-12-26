@@ -1,0 +1,31 @@
+# EIDOLITH v0.5.0 — NOOSPHERE Release Notes
+
+## The Engine of Evolving Worlds and Artificial Minds
+
+Operation NOOSPHERE advances EIDOLITH from `v0.4.0 — LEVIATHAN` to `v0.5.0 — NOOSPHERE`, preserving `engine/eidolith`'s pure safe Rust (`#![forbid(unsafe_code)]`), zero external dependencies, MSRV `1.70+`, deterministic CPU reference execution, all prior LEVIATHAN subsystems/ABIs, and preliminary PR #10 commits (`ca14ccc`, `a2b6b67`).
+
+## Six Coordinated Subsystems
+1. **CORTEX** (`eidolith::cortex`) — Shared immutable CSR network templates (`MAX_HIDDEN = 512`, `MAX_EDGES = 8,192`), contiguous per-agent state slabs (`632 B/agent` at `20,000` frozen `32n` recurrent agents), generation-checked `world_id`-tagged handles, `Dense`==`SparseCsr` parity, deterministic `1/2/4/8`-thread batching, masked-softmax three-factor policy-gradient eligibility-trace learning (using `executed_action`, EMA `reward_baseline`, and local hidden credit), and `infer_explored()`. Preserves `noosphere_neural` (Q8.8) and `noosphere_learning` (tabular overlay).
+2. **HYPERION** (`eidolith::hyperion`) — Long-lived bounded `HyperionExecutor` worker pool (`4.4×` faster than per-call scoped threads at `8t` on `16,384` items with exact hash parity) featuring RAII `BatchChunkGuard` panic-unwind ordering and full-generation `recover_workers()`, plus an 8-phase deterministic `HyperionWorld` with stable 64-bit `EntityId`, move deduplication, residency caps on mailboxes, atomic cross-chunk migrations, fairness aging, `4096×4096` qualified / `8192×8192` stretch addressable worlds, and separate `Full/Reduced/Dormant/RegionalAggregate` counts. Preserves `parallel.rs` and `agent_budget.rs`.
+3. **HEREDITAS** (`eidolith::hereditas` v2 additive) — Versioned `GenomeSchema`, numeric + categorical traits, dominance rules, `NeuralGenomeDescriptor`, asexual/sexual reproduction, `LineageRegistry`, `DiversitySummary`, and `ResearchFitnessHarness`. Preserves v1 `recombine_v1`.
+4. **MNEMOSYNE** (`eidolith::mnemosyne`) — Six bounded typed memory banks (working, spatial, associative, episodic, social, skill), strict privacy isolation, range-checked social transfer, `MNM1` v2 codec with legacy `v1 → v2` migration, backward-compatible `BRN1` learner-state persistence (`reward_baseline`, `has_baseline`, `learn_cursor`, `last_available_mask`), `GEN1`/`ENCP` packaging, CRC-32 corruption detection, transactional restore, and thread/crash-safe atomic file commits (`AtomicU64` unique temp + `create_new` + `sync_all` + atomic rename). Preserves `noosphere_checkpoint.rs`.
+5. **BIOSPHERE II** (`eidolith::biosphere_v2`) — Explicit `TopologyMode::{TopDownElevation, SideViewGravity}` (`SideViewBiosphereAdapter` over `LivingTerrainWorld2D`), lazy `4096×4096` qualified / `8192×8192` experimental stretch sparse chunks, monotone slosh-free water equalization, exact integer water conservation ledger, double-buffered cross-chunk flux, fire/lava/ice/regrowth, protected structures, `harvest_vegetation()`, `sense_directional()`, `BSP2` sparse delta codec (`8,799 B` invariant across `256²..8192²`), and read-only render snapshots. Preserves `living_terrain.rs` and `cataclysm::frontier::resident`.
+6. **SYNAPSE** (`eidolith::synapse`) — Strictly read-only `NeuralSnapshot`, `SimulationTelemetrySnapshot` (`+4.7%` overhead with sampled full hash, exact disabled==enabled state hash parity), bounded `GraphPacket` + LUMEN II `OverlayQuad` projection, `HeatmapPacket`, fixed-capacity `FlightRecorder`, and zero-dependency JSON/CSV exporters. Preserves `sentinel.rs` and `noosphere_telemetry.rs`.
+
+## Verified Evidence Highlights (`rustc 1.100.1`, `--release`, i9-14900HX / RTX 4070)
+- **5-Cohort Multi-Seed Learning Study** (`8` seeds × `240` ticks × `32` agents): `5_adaptive_neural` (`mean_energy = -1,516.9`, `mean_forage = 319,224.0`, `dL1 = 5.844`) outperformed `1_untrained_neural` (`-6,416.2` / `74,049.5`), `2_frozen_neural` (`-6,416.2` / `74,049.5`), `3_random_legal` (`-3,335.6` / `265,249.5`), and `4_deterministic_patrol` (`-7,375.0` / `35,900.0`).
+- **10-Minute Sustained Soak** (`600.00 s`, `567,625` ticks): `0 B` tracked memory growth (`447,772 B → 447,772 B`), `water_drift = 0`, bounded `max_dL1 = 23.638`, `queue = 0`, `healthy = true`, `3/3` in-soak checkpoint checks, plus `20×` atomic cold reopen parity. Interval throughput settled `3,591 → 850 → 494` ticks/s during the 10-minute laptop run (disclosed honestly in `NOOSPHERE-BENCHMARKS.md`).
+- **4-Consumer Integration Fixtures**: `CONSUMER_1_DEMIURGE_PASS`, `CONSUMER_2_NOEMA_PASS`, `CONSUMER_3_VESPERWAKE_PASS`, `CONSUMER_4_TACTICAL_PASS`.
+- **LEVIATHAN Regression Suite**: `eco_tiered_100` p50 `12.1 µs`, `proj_storm_1000` p50 `156.0 µs`, `boss_seg_10_rig` p50 `0.5 µs`, `living_terrain` p50 `174.6 µs`, `lumen2_8192+rgb` p50 `125.0 µs`, `parallel_determ` `bit_exact=true`.
+
+## Cross-Platform SDK & ABI Compatibility
+- Additive C11/C++17 API: [`eidolith_noosphere_v1.h`](../engine/eidolith-ffi/include/eidolith_noosphere_v1.h) & [`eidolith_noosphere.hpp`](../engine/eidolith-ffi/include/eidolith_noosphere.hpp) (including `eidolith_noosphere_restore_checkpoint_v1` and C++ `restore_checkpoint()`).
+- Windows x64 (`MSVC 2022`), Linux x64 (`Ubuntu 24.04` CI, `-fsanitize=undefined`), and Android ARM64 (`NDK 27.2.12479018`, 16 KiB `0x4000` ELF alignment, `HAS_NOOSPHERE_SYMBOL=1 HAS_RESTORE_SYMBOL=1 HAS_LEVIATHAN_SYMBOL=1 HAS_3D_SYMBOLS=0`).
+- All prior `v0.4.0` C ABIs (`worldforge_v1`, `frame_v1`, `engine_v2`, `runtime_v2`, `horizon_v2`, `cosmogenesis_v4`, `leviathan_v1`) remain preserved and compatible.
+
+## Honest Limits & External Gates
+- Physical Pixel 10 Pro Fold presentation FPS & thermals: **`UNMEASURED`** (no device attached).
+- Signed Android Horizon Lab APK (`versionCode = 8`, `versionName = "0.5.0-noosphere"`): **`BLOCKED_EXTERNAL`** pending owner keystore password.
+- 30-minute soak: **`NOT RUN`** in release window (reproduce with `-- --soak-secs 1800`).
+- GPU neural inference: not implemented; deterministic CPU execution is authoritative.
+- Full evidence: [NOOSPHERE-BENCHMARKS.md](noosphere/NOOSPHERE-BENCHMARKS.md) · [NOOSPHERE-ACCEPTANCE-LEDGER.md](noosphere/NOOSPHERE-ACCEPTANCE-LEDGER.md) · [NOOSPHERE-COMPATIBILITY-AND-MIGRATION.md](noosphere/NOOSPHERE-COMPATIBILITY-AND-MIGRATION.md).
