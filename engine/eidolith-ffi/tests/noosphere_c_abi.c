@@ -71,6 +71,10 @@ int main(void) {
     uint8_t* ck = (uint8_t*)malloc(ck_len);
     assert(ck != NULL);
     assert(eidolith_noosphere_encode_checkpoint_v1(h, ck, ck_len, &ck_len) == 0);
+    assert(eidolith_noosphere_restore_checkpoint_v1(h, ck, ck_len) == 0);
+    /* Corrupt checkpoint must fail without modifying live state */
+    ck[0] ^= 0xFF;
+    assert(eidolith_noosphere_restore_checkpoint_v1(h, ck, ck_len) == EIDOLITH_NOOSPHERE_ERR_CORRUPT);
     free(ck);
 
     eidolith_noosphere_destroy_v1(h);

@@ -28,7 +28,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 
 pub const HYPERION_CHUNK_SIDE: i32 = 16;
-pub const MAX_WORLD_SIDE: i32 = 4096;
+pub const MAX_WORLD_SIDE: i32 = 8192;
 pub const MAX_WORKERS: usize = 16;
 
 /// Stable persistent entity identity (never reused across destroyed entities).
@@ -141,6 +141,34 @@ struct QueueState {
     panicked: bool,
 }
 
+/// RAII guard guaranteeing every dispatched batch chunk signals completion even on
+/// panic or queue cancellation drop, eliminating any possibility of condvar deadlock.
+struct BatchChunkGuard {
+    done: Arc<(Mutex<(usize, Vec<(usize, usize)>, bool)>, Condvar)>,
+    completed: bool,
+}
+
+impl BatchChunkGuard {
+    fn new(done: Arc<(Mutex<(usize, Vec<(usize, usize)>, bool)>, Condvar)>) -> Self {
+        Self { done, completed: false }
+    }
+    fn mark_done(mut self) {
+        self.completed = true;
+    }
+}
+
+impl Drop for BatchChunkGuard {
+    fn drop(&mut self) {
+        if !self.completed {
+            if let Ok(mut g) = self.done.0.lock() {
+                g.0 += 1;
+                g.2 = true;
+                self.done.1.notify_all();
+            }
+        }
+    }
+}
+
 /// Persistent worker pool reusing OS threads across ticks with bounded queue & backpressure.
 pub struct HyperionExecutor {
     workers: usize,
@@ -186,6 +214,81 @@ impl HyperionExecutor {
             submitted_jobs: 0,
             rejected_jobs: 0,
         })
+    }
+
+    /// Recover from a prior worker panic by joining finished threads and respawning workers.
+    pub fn recover_workers(&mut self) -> Result<(), HyperionError> {
+        if self.workers == 1 {
+            return Ok(());
+        }
+        let mut alive = Vec::with_capacity(self.workers);
+        for h in self.handles.drain(..) {
+            if h.is_finished() {
+                let _ = h.join();
+            } else {
+                alive.push(h);
+            }
+        }
+        {
+            let mut s = self.state.0.lock().map_err(|_| HyperionError::WorkerPanicked)?;
+            if s.shutdown {
+                return Err(HyperionError::ExecutorShutdown);
+            }
+            s.panicked = false;
+            s.cancelled = false;
+            s.queue.clear();
+        }
+        let needed = self.workers.saturating_sub(alive.len());
+        for i in 0..needed {
+            let st = Arc::clone(&self.state);
+            let h = thread::Builder::new()
+                .name(format!("hyperion-r{i}"))
+                .spawn(move || worker_loop(st))
+                .map_err(|_| HyperionError::InvalidWorkerCount)?;
+            alive.push(h);
+        }
+        self.handles = alive;
+        Ok(())
+    }
+
+    pub fn is_healthy(&self) -> bool {
+        self.state.0.lock().map(|s| !s.panicked && !s.shutdown).unwrap_or(false)
+    }
+
+    /// Atomically enqueue a full batch of jobs under one lock acquisition so partial
+    /// batches are never left in the queue on `QueueFull`.
+    pub fn try_submit_batch(&mut self, jobs: Vec<BoxJob>) -> Result<(), HyperionError> {
+        if jobs.is_empty() {
+            return Ok(());
+        }
+        if self.workers == 1 {
+            self.submitted_jobs += jobs.len() as u64;
+            for job in jobs {
+                job();
+            }
+            return Ok(());
+        }
+        let mut s = self.state.0.lock().map_err(|_| HyperionError::WorkerPanicked)?;
+        if s.shutdown {
+            return Err(HyperionError::ExecutorShutdown);
+        }
+        if s.panicked {
+            return Err(HyperionError::WorkerPanicked);
+        }
+        if s.cancelled {
+            return Err(HyperionError::Cancelled);
+        }
+        if s.queue.len().saturating_add(jobs.len()) > s.capacity {
+            self.rejected_jobs += jobs.len() as u64;
+            return Err(HyperionError::QueueFull);
+        }
+        let count = jobs.len() as u64;
+        for job in jobs {
+            s.queue.push_back(job);
+        }
+        self.submitted_jobs += count;
+        self.state.1.notify_all();
+        Ok(())
     }
 
     pub fn worker_count(&self) -> usize {
@@ -275,8 +378,9 @@ impl HyperionExecutor {
         let chunk_count = self.workers.min(n);
         let chunk_size = (n + chunk_count - 1) / chunk_count;
         let f_arc = Arc::new(f);
-        let done_pair = Arc::new((Mutex::new((0usize, Vec::<(usize, Vec<R>)>::with_capacity(chunk_count))), Condvar::new()));
-        let mut dispatched = 0usize;
+        let results_slot: Arc<Mutex<Vec<(usize, Vec<R>)>>> = Arc::new(Mutex::new(Vec::with_capacity(chunk_count)));
+        let done_pair = Arc::new((Mutex::new((0usize, Vec::<(usize, usize)>::new(), false)), Condvar::new()));
+        let mut jobs: Vec<BoxJob> = Vec::with_capacity(chunk_count);
 
         for ci in 0..chunk_count {
             let start = ci * chunk_size;
@@ -286,24 +390,30 @@ impl HyperionExecutor {
             let end = (start + chunk_size).min(n);
             let slice = items[start..end].to_vec();
             let f_ref = Arc::clone(&f_arc);
+            let res_ref = Arc::clone(&results_slot);
             let done_ref = Arc::clone(&done_pair);
-            self.try_submit(move || {
+            let guard = BatchChunkGuard::new(Arc::clone(&done_pair));
+            jobs.push(Box::new(move || {
+                let g_raii = guard;
                 let mut local = Vec::with_capacity(slice.len());
                 for (offset, it) in slice.iter().enumerate() {
                     local.push(f_ref(start + offset, it));
                 }
-                if let Ok(mut g) = done_ref.0.lock() {
-                    g.1.push((start, local));
-                    g.0 += 1;
-                    done_ref.1.notify_one();
+                if let Ok(mut rv) = res_ref.lock() {
+                    rv.push((start, local));
                 }
-            })?;
-            dispatched += 1;
+                if let Ok(mut d) = done_ref.0.lock() {
+                    d.0 += 1;
+                    done_ref.1.notify_all();
+                }
+                g_raii.mark_done();
+            }));
         }
+        let dispatched = jobs.len();
+        self.try_submit_batch(jobs)?;
 
-        let mut out = vec![R::default(); n];
         let mut g = done_pair.0.lock().map_err(|_| HyperionError::WorkerPanicked)?;
-        while g.0 < dispatched {
+        while g.0 < dispatched && !g.2 {
             {
                 let qs = self.state.0.lock().map_err(|_| HyperionError::WorkerPanicked)?;
                 if qs.panicked {
@@ -315,9 +425,14 @@ impl HyperionExecutor {
             }
             g = done_pair.1.wait(g).map_err(|_| HyperionError::WorkerPanicked)?;
         }
-        // Deterministic index-order merge independent of thread completion order.
-        g.1.sort_unstable_by_key(|(start, _)| *start);
-        for (start, local) in g.1.drain(..) {
+        if g.2 {
+            let qs = self.state.0.lock().map_err(|_| HyperionError::WorkerPanicked)?;
+            return Err(if qs.panicked { HyperionError::WorkerPanicked } else { HyperionError::Cancelled });
+        }
+        let mut out = vec![R::default(); n];
+        let mut rv = results_slot.lock().map_err(|_| HyperionError::WorkerPanicked)?;
+        rv.sort_unstable_by_key(|(start, _)| *start);
+        for (start, local) in rv.drain(..) {
             for (offset, val) in local.into_iter().enumerate() {
                 out[start + offset] = val;
             }
@@ -348,8 +463,9 @@ impl HyperionExecutor {
         let chunk_count = self.workers.min(n);
         let chunk_size = (n + chunk_count - 1) / chunk_count;
         let f_arc = Arc::new(f);
-        let done_pair = Arc::new((Mutex::new((0usize, Vec::<(usize, Vec<R>)>::with_capacity(chunk_count))), Condvar::new()));
-        let mut dispatched = 0usize;
+        let results_slot: Arc<Mutex<Vec<(usize, Vec<R>)>>> = Arc::new(Mutex::new(Vec::with_capacity(chunk_count)));
+        let done_pair = Arc::new((Mutex::new((0usize, Vec::<(usize, usize)>::new(), false)), Condvar::new()));
+        let mut jobs: Vec<BoxJob> = Vec::with_capacity(chunk_count);
         for ci in 0..chunk_count {
             let start = ci * chunk_size;
             if start >= n {
@@ -358,23 +474,30 @@ impl HyperionExecutor {
             let end = (start + chunk_size).min(n);
             let items_ref = Arc::clone(items);
             let f_ref = Arc::clone(&f_arc);
+            let res_ref = Arc::clone(&results_slot);
             let done_ref = Arc::clone(&done_pair);
-            self.try_submit(move || {
+            let guard = BatchChunkGuard::new(Arc::clone(&done_pair));
+            jobs.push(Box::new(move || {
+                let g_raii = guard;
                 let mut local = Vec::with_capacity(end - start);
                 for idx in start..end {
                     local.push(f_ref(idx, &items_ref[idx]));
                 }
-                if let Ok(mut g) = done_ref.0.lock() {
-                    g.1.push((start, local));
-                    g.0 += 1;
-                    done_ref.1.notify_one();
+                if let Ok(mut rv) = res_ref.lock() {
+                    rv.push((start, local));
                 }
-            })?;
-            dispatched += 1;
+                if let Ok(mut d) = done_ref.0.lock() {
+                    d.0 += 1;
+                    done_ref.1.notify_all();
+                }
+                g_raii.mark_done();
+            }));
         }
-        let mut out = vec![R::default(); n];
+        let dispatched = jobs.len();
+        self.try_submit_batch(jobs)?;
+
         let mut g = done_pair.0.lock().map_err(|_| HyperionError::WorkerPanicked)?;
-        while g.0 < dispatched {
+        while g.0 < dispatched && !g.2 {
             {
                 let qs = self.state.0.lock().map_err(|_| HyperionError::WorkerPanicked)?;
                 if qs.panicked {
@@ -386,8 +509,14 @@ impl HyperionExecutor {
             }
             g = done_pair.1.wait(g).map_err(|_| HyperionError::WorkerPanicked)?;
         }
-        g.1.sort_unstable_by_key(|(start, _)| *start);
-        for (start, local) in g.1.drain(..) {
+        if g.2 {
+            let qs = self.state.0.lock().map_err(|_| HyperionError::WorkerPanicked)?;
+            return Err(if qs.panicked { HyperionError::WorkerPanicked } else { HyperionError::Cancelled });
+        }
+        let mut out = vec![R::default(); n];
+        let mut rv = results_slot.lock().map_err(|_| HyperionError::WorkerPanicked)?;
+        rv.sort_unstable_by_key(|(start, _)| *start);
+        for (start, local) in rv.drain(..) {
             for (offset, val) in local.into_iter().enumerate() {
                 out[start + offset] = val;
             }
@@ -775,12 +904,26 @@ impl HyperionWorld {
         Ok(())
     }
 
+    pub fn despawn_entity(&mut self, id: EntityId) -> bool {
+        let Some(rec) = self.entities.remove(&id) else {
+            return false;
+        };
+        if let Some(reg) = self.regions.get_mut(&rec.chunk) {
+            reg.entities.retain(|&eid| eid != id);
+        }
+        true
+    }
+
     pub fn set_region_resource(&mut self, coord: ChunkCoord, stock: i64) {
-        let reg = self
-            .regions
-            .entry(coord)
-            .or_insert_with(|| RegionRecord::new(coord, FidelityTier::Full));
-        reg.resource_stock = stock;
+        if let Some(reg) = self.regions.get_mut(&coord) {
+            reg.resource_stock = stock;
+        } else if let Some(reg) = self.evicted_regions.get_mut(&coord) {
+            reg.resource_stock = stock;
+        } else if self.regions.len() < self.config.max_resident_regions {
+            let mut reg = RegionRecord::new(coord, FidelityTier::Full);
+            reg.resource_stock = stock;
+            self.regions.insert(coord, reg);
+        }
     }
 
     pub fn set_region_tier(&mut self, coord: ChunkCoord, tier: FidelityTier) -> Result<(), HyperionError> {
@@ -902,8 +1045,9 @@ impl HyperionWorld {
 
         // Phase 5: DeterministicConflictResolution
         self.phase = TickPhase::DeterministicConflictResolution;
-        // Sort proposed moves by EntityId so thread/submission order never alters outcomes.
+        // Sort proposed moves by EntityId and keep at most one move per entity per tick.
         self.pending_moves.sort_unstable_by_key(|m| (m.entity, m.target_x, m.target_y));
+        self.pending_moves.dedup_by_key(|m| m.entity);
         // Sort cross-region messages deterministically.
         self.pending_messages
             .sort_unstable_by_key(|m| (m.tick, m.src_region, m.src_entity, m.seq));
@@ -951,18 +1095,27 @@ impl HyperionWorld {
             }
         }
 
-        // Deliver cross-region mailboxes under bounded per-region cap.
+        // Deliver cross-region mailboxes without bypassing `max_resident_regions` or losing evicted state.
         let msgs = std::mem::take(&mut self.pending_messages);
         for msg in msgs {
-            let reg = self
-                .regions
-                .entry(msg.dst_region)
-                .or_insert_with(|| RegionRecord::new(msg.dst_region, FidelityTier::Dormant));
-            if reg.mailbox.len() >= self.config.max_mailbox_per_region {
-                self.messages_dropped_last_tick += 1;
+            let target_opt = if let Some(reg) = self.regions.get_mut(&msg.dst_region) {
+                Some(reg)
+            } else if let Some(ev) = self.evicted_regions.get_mut(&msg.dst_region) {
+                Some(ev)
+            } else if self.regions.len() < self.config.max_resident_regions {
+                Some(self.regions.entry(msg.dst_region).or_insert_with(|| RegionRecord::new(msg.dst_region, FidelityTier::Dormant)))
             } else {
-                reg.mailbox.push(msg);
-                self.messages_delivered_last_tick += 1;
+                None
+            };
+            if let Some(reg) = target_opt {
+                if reg.mailbox.len() >= self.config.max_mailbox_per_region {
+                    self.messages_dropped_last_tick += 1;
+                } else {
+                    reg.mailbox.push(msg);
+                    self.messages_delivered_last_tick += 1;
+                }
+            } else {
+                self.messages_dropped_last_tick += 1;
             }
         }
 
@@ -1214,5 +1367,43 @@ mod tests {
         assert_eq!(near, vec![EntityId(1)]);
         assert_eq!(cfg.addressable_cells(), 16_777_216);
         assert_eq!(cfg.addressable_chunks(), 65_536);
+    }
+
+    #[test]
+    fn executor_panic_does_not_deadlock_and_recovers() {
+        let mut exec = HyperionExecutor::new(4, 32).unwrap();
+        let data: Vec<u64> = (0..128).collect();
+        let err = exec.map_indexed_deterministic(&data, 8, |i, _| {
+            if i == 17 { panic!("intentional worker panic test"); }
+            i as u64
+        });
+        assert_eq!(err.unwrap_err(), HyperionError::WorkerPanicked);
+        assert!(!exec.is_healthy());
+        exec.recover_workers().unwrap();
+        assert!(exec.is_healthy());
+        let ok = exec.map_indexed_deterministic(&data, 8, |_i, &x| x * 2).unwrap();
+        assert_eq!(ok[17], 34);
+        assert_eq!(ok.len(), 128);
+        exec.shutdown();
+    }
+
+    #[test]
+    fn world_dedups_moves_and_enforces_region_cap_on_mailbox() {
+        let cfg = HyperionConfig::square(512, 2);
+        let mut w = HyperionWorld::new(cfg).unwrap();
+        w.spawn_entity(EntityId(1), 4, 4, 100, 0, FidelityTier::Full).unwrap();
+        w.spawn_entity(EntityId(2), 20, 4, 100, 0, FidelityTier::Full).unwrap();
+        w.propose_move(ProposedMove { entity: EntityId(1), target_x: 5, target_y: 4, energy_delta: 1 });
+        w.propose_move(ProposedMove { entity: EntityId(1), target_x: 8, target_y: 4, energy_delta: 99 });
+        // Region (10,10) exceeds max_resident_regions=2 and must drop cleanly.
+        w.queue_message(ChunkCoord { x: 0, y: 0 }, ChunkCoord { x: 10, y: 10 }, EntityId(1), 100, 50).unwrap();
+        let snap = w.step_tick().unwrap();
+        assert_eq!(w.entity(EntityId(1)).unwrap().x, 5);
+        assert_eq!(w.entity(EntityId(1)).unwrap().energy, 101);
+        assert_eq!(w.resident_region_count(), 2);
+        assert_eq!(snap.messages_dropped_last_tick, 1);
+        assert!(w.despawn_entity(EntityId(2)));
+        assert!(!w.despawn_entity(EntityId(2)));
+        assert_eq!(w.entity_count(), 1);
     }
 }

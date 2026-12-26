@@ -20,7 +20,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub const BIO_CHUNK_SIDE: usize = 16;
 pub const BIO_CHUNK_CELLS: usize = BIO_CHUNK_SIDE * BIO_CHUNK_SIDE;
-pub const BIO_MAX_SIDE: i32 = 4096;
+pub const BIO_MAX_SIDE: i32 = 8192;
 pub const BIO_MAGIC: &[u8; 4] = b"BSP2";
 pub const BIO_CODEC_VERSION: u16 = 1;
 
@@ -169,6 +169,18 @@ pub struct LocalSensorReading {
     pub mean_temp_norm: f32,
     pub hazard_fire_or_lava: f32,
     pub walkable_ratio: f32,
+}
+
+/// Directional local sensory readout (`[East, West, South, North]`) for foraging/avoidance.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DirectionalSensorReading {
+    pub here_veg: f32,
+    pub grad_veg_x: f32,
+    pub grad_veg_y: f32,
+    pub grad_hazard_x: f32,
+    pub grad_hazard_y: f32,
+    pub moisture_norm: f32,
+    pub walkable_dirs: [bool; 4],
 }
 
 /// Immutable read-only snapshot for rendering (strictly `&self`, never mutates simulation).
@@ -409,9 +421,9 @@ impl BiosphereWorld {
                     let c = chunk.cells[ly * BIO_CHUNK_SIDE + lx];
                     stats.cells_visited += 1;
 
-                    // 1. Water outflow flux to strictly lower neighbors (order-independent symmetric share).
+                    // 1. Water outflow flux to strictly lower neighbors (monotone, slosh-free equalization).
                     if c.water > 0 && !c.is_frozen() {
-                        let my_h = c.water_surface();
+                        let my_h = i32::from(c.elevation) * 100 + i32::from(c.water);
                         let mut lower_neighbors: Vec<(i32, i32, i32)> = Vec::new();
                         let mut out_drain = false;
                         for &(dx, dy) in &[(1, 0), (-1, 0), (0, 1), (0, -1)] {
@@ -424,14 +436,17 @@ impl BiosphereWorld {
                                 continue;
                             }
                             let nb = self.get_cell(nx, ny);
-                            let nh = nb.water_surface();
-                            if nh < my_h {
+                            let nh = i32::from(nb.elevation) * 100 + i32::from(nb.water);
+                            if my_h - nh >= 2 {
                                 lower_neighbors.push((nx, ny, my_h - nh));
                             }
                         }
                         if !lower_neighbors.is_empty() {
+                            let min_diff = lower_neighbors.iter().map(|t| t.2).min().unwrap_or(0);
+                            let n_cnt = lower_neighbors.len() as i32;
                             let max_send = (c.water / 4).max(1);
-                            let per = (max_send as usize / lower_neighbors.len()).max(1) as u16;
+                            let eq_bound = (min_diff / (n_cnt + 1)).max(1) as u16;
+                            let per = ((max_send as usize / lower_neighbors.len()).max(1) as u16).min(eq_bound);
                             let mut sent_total = 0i64;
                             for (nx, ny, _) in lower_neighbors {
                                 if sent_total + i64::from(per) > i64::from(c.water) {
@@ -621,10 +636,80 @@ impl BiosphereWorld {
         }
 
         for ck in next_dirty {
-            self.dirty.insert(ck);
+            if self.chunks.contains_key(&ck) {
+                self.dirty.insert(ck);
+            }
         }
         self.last_stats = stats;
         stats
+    }
+
+    /// Harvest finite vegetation/forage from a walkable cell, marking the chunk dirty for regrowth.
+    pub fn harvest_vegetation(&mut self, wx: i32, wy: i32, max_amount: u16) -> u16 {
+        if !self.in_bounds(wx, wy) || max_amount == 0 {
+            return 0;
+        }
+        let (ck, lx, ly) = Self::to_chunk(wx, wy);
+        if !self.chunks.contains_key(&ck) {
+            if self.chunks.len() >= self.max_resident_chunks {
+                return 0;
+            }
+            self.chunks.insert(ck, BiosphereChunk::from_seed(self.seed, ck.0, ck.1));
+        }
+        let ch = self.chunks.get_mut(&ck).unwrap();
+        let cell = &mut ch.cells[ly * BIO_CHUNK_SIDE + lx];
+        if cell.vegetation == 0 || cell.lava > 0 || cell.is_burning() {
+            return 0;
+        }
+        let taken = cell.vegetation.min(max_amount);
+        cell.vegetation -= taken;
+        cell.fuel = cell.fuel.saturating_sub(taken / 2);
+        ch.modified = true;
+        self.dirty.insert(ck);
+        taken
+    }
+
+    /// Directional local gradient & legality sensing (`[East, West, South, North]`).
+    pub fn sense_directional(&self, cx: i32, cy: i32, radius: i32, max_wade_water: u16) -> DirectionalSensorReading {
+        let r = radius.clamp(1, 4);
+        let here = self.get_cell(cx, cy);
+        let mut vx = 0.0f32;
+        let mut vy = 0.0f32;
+        let mut hx = 0.0f32;
+        let mut hy = 0.0f32;
+        for dy in -r..=r {
+            for dx in -r..=r {
+                if dx == 0 && dy == 0 { continue; }
+                let nx = cx + dx;
+                let ny = cy + dy;
+                if !self.in_bounds(nx, ny) { continue; }
+                let c = self.get_cell(nx, ny);
+                let inv_d = 1.0 / ((dx.abs() + dy.abs()) as f32);
+                let veg = c.vegetation as f32 / 1000.0;
+                let haz = if c.is_burning() || c.lava > 0 || c.water > max_wade_water { 1.0 } else { 0.0 };
+                vx += (dx as f32) * inv_d * veg;
+                vy += (dy as f32) * inv_d * veg;
+                hx += (dx as f32) * inv_d * haz;
+                hy += (dy as f32) * inv_d * haz;
+            }
+        }
+        let dirs = [(1, 0), (-1, 0), (0, 1), (0, -1)];
+        let mut walkable_dirs = [false; 4];
+        for (i, &(dx, dy)) in dirs.iter().enumerate() {
+            let nx = cx + dx;
+            let ny = cy + dy;
+            walkable_dirs[i] = self.in_bounds(nx, ny) && self.get_cell(nx, ny).is_walkable(max_wade_water);
+        }
+        let norm = (r as f32) * 2.0;
+        DirectionalSensorReading {
+            here_veg: here.vegetation as f32 / 1000.0,
+            grad_veg_x: (vx / norm).clamp(-1.0, 1.0),
+            grad_veg_y: (vy / norm).clamp(-1.0, 1.0),
+            grad_hazard_x: (hx / norm).clamp(-1.0, 1.0),
+            grad_hazard_y: (hy / norm).clamp(-1.0, 1.0),
+            moisture_norm: here.moisture as f32 / 1000.0,
+            walkable_dirs,
+        }
     }
 
     /// Explicit evaporation sink with exact ledger update.

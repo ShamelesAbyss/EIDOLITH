@@ -733,6 +733,10 @@ pub struct AgentBrainSnapshot {
     pub last_reward: f32,
     pub last_selected_action: Option<usize>,
     pub last_executed_action: Option<usize>,
+    pub reward_baseline: f32,
+    pub has_baseline: bool,
+    pub learn_cursor: usize,
+    pub last_available_mask: Vec<bool>,
 }
 
 /// Per-agent slot holding mutable state separately from the shared immutable template.
@@ -755,6 +759,11 @@ struct AgentSlot {
     prev_hidden_state: Vec<f32>,
     /// Per-agent output scores (`len == O`).
     out_buf: Vec<f32>,
+    /// Last legal action mask passed during inference (`len == O`).
+    last_available_mask: Vec<bool>,
+    /// Running reward baseline for variance-reduced advantage updates.
+    reward_baseline: f32,
+    has_baseline: bool,
     /// Mutable per-agent weight delta slab (`len == edge_count`, ordered IH | HH | HO).
     /// Empty when created in `no_plasticity` frozen-only mode to save memory at massive scale.
     weight_deltas: Vec<f32>,
@@ -933,6 +942,9 @@ impl CortexRuntime {
                 hidden_state: vec![0.0; h_len],
                 prev_hidden_state: vec![0.0; h_len],
                 out_buf: vec![0.0; o_len],
+                last_available_mask: vec![true; o_len],
+                reward_baseline: 0.0,
+                has_baseline: false,
                 weight_deltas,
                 eligibility,
                 pending_action: None,
@@ -965,6 +977,9 @@ impl CortexRuntime {
                 hidden_state: vec![0.0; h_len],
                 prev_hidden_state: vec![0.0; h_len],
                 out_buf: vec![0.0; o_len],
+                last_available_mask: vec![true; o_len],
+                reward_baseline: 0.0,
+                has_baseline: false,
                 weight_deltas,
                 eligibility,
                 pending_action: None,
@@ -1049,6 +1064,9 @@ impl CortexRuntime {
         slot.prev_hidden_state.fill(0.0);
         slot.obs_buf.fill(0.0);
         slot.out_buf.fill(0.0);
+        slot.last_available_mask.fill(true);
+        slot.reward_baseline = 0.0;
+        slot.has_baseline = false;
         slot.has_observation = false;
         slot.pending_action = None;
         slot.eligibility.fill(0.0);
@@ -1097,6 +1115,44 @@ impl CortexRuntime {
         slot.obs_buf.copy_from_slice(inputs);
         slot.has_observation = true;
         Ok(())
+    }
+
+    /// Stage 2+3 with optional deterministic epsilon exploration over legal actions.
+    /// Keeps `infer_single` strictly greedy (`epsilon = 0.0`).
+    pub fn infer_explored(
+        &mut self,
+        handle: AgentHandle,
+        tick: u64,
+        available_mask: &[bool],
+        exploration_epsilon: f32,
+    ) -> Result<ActionProposal, CortexError> {
+        let mut prop = self.infer_single(handle, tick, available_mask)?;
+        if prop.used_fallback || !exploration_epsilon.is_finite() || exploration_epsilon <= 0.0 {
+            return Ok(prop);
+        }
+        let eps = exploration_epsilon.clamp(0.0, 1.0);
+        let wid = self.world_id;
+        let slot = self.agent_slot_mut(handle)?;
+        let mut rng = SplitMix64::new(
+            wid
+                ^ slot.stable_id.rotate_left(19)
+                ^ slot.completed_steps.wrapping_mul(0x9e37_79b9_7f4a_7c15)
+                ^ tick.rotate_left(7),
+        );
+        let u = (rng.next_u64() >> 40) as f32 / ((1u32 << 24) as f32);
+        if u < eps {
+            let legal: Vec<usize> = available_mask
+                .iter()
+                .enumerate()
+                .filter_map(|(i, &ok)| if ok { Some(i) } else { None })
+                .collect();
+            if !legal.is_empty() {
+                let pick = legal[(rng.next_u64() as usize) % legal.len()];
+                prop.selected_action = pick;
+                slot.last_selected = Some(pick);
+            }
+        }
+        Ok(prop)
     }
 
     /// Stage 2+3: Execute single-agent inference on the latest observed snapshot and return
@@ -1154,11 +1210,9 @@ impl CortexRuntime {
         if slot.mode != ControllerMode::Evaluation {
             slot.prev_hidden_state.copy_from_slice(&slot.hidden_state);
             slot.hidden_state.copy_from_slice(&self.hidden_scratch);
+            slot.last_available_mask.copy_from_slice(available_mask);
             slot.completed_steps = slot.completed_steps.saturating_add(1);
             slot.last_selected = Some(selected);
-            if slot.mode == ControllerMode::ActiveLearning && !slot.eligibility.is_empty() {
-                update_eligibility_traces(tmpl, slot, selected);
-            }
         }
 
         Ok(ActionProposal {
@@ -1279,15 +1333,13 @@ impl CortexRuntime {
         for (i, &h) in handles.iter().enumerate() {
             let (h_next, o_buf, sel, used_fb) = results[i].take().unwrap();
             let slot = &mut self.agents[h.index as usize];
-            let tmpl = self.templates[slot.template_idx].template.as_ref().unwrap();
+            let _tmpl = self.templates[slot.template_idx].template.as_ref().unwrap();
             slot.out_buf = o_buf.clone();
             if !used_fb && slot.mode != ControllerMode::Evaluation {
                 slot.prev_hidden_state.copy_from_slice(&slot.hidden_state);
                 slot.hidden_state.copy_from_slice(&h_next);
+                slot.last_available_mask.copy_from_slice(available_mask);
                 slot.completed_steps = slot.completed_steps.saturating_add(1);
-                if slot.mode == ControllerMode::ActiveLearning && !slot.eligibility.is_empty() {
-                    update_eligibility_traces(tmpl, slot, sel);
-                }
             }
             slot.last_selected = Some(sel);
             out.push(ActionProposal {
@@ -1302,6 +1354,8 @@ impl CortexRuntime {
     }
 
     /// Stage 4+5: Record the host-validated executed action and its bounded outcome reward.
+    /// Computes three-factor policy-gradient eligibility traces specifically for the
+    /// **executed** action (not merely the originally proposed action).
     pub fn record_outcome(
         &mut self,
         handle: AgentHandle,
@@ -1315,9 +1369,28 @@ impl CortexRuntime {
         if reward.abs() > MAX_ABS_REWARD {
             return Err(CortexError::ValueOutOfRange);
         }
-        let slot = self.agent_slot_mut(handle)?;
+        if handle.world_id != self.world_id {
+            return Err(CortexError::WrongWorldHandle);
+        }
+        let idx = handle.index as usize;
+        if idx >= self.agents.len() || !self.agents[idx].alive || self.agents[idx].generation != handle.generation {
+            return Err(CortexError::StaleHandle);
+        }
+        let t_idx = self.agents[idx].template_idx;
+        let t_gen = self.agents[idx].template_gen;
+        let tmpl = self
+            .templates
+            .get(t_idx)
+            .filter(|s| s.generation == t_gen)
+            .and_then(|s| s.template.as_ref())
+            .ok_or(CortexError::StaleHandle)?;
+
+        let slot = &mut self.agents[idx];
         if executed_action >= slot.out_buf.len() {
             return Err(CortexError::OutputLengthMismatch);
+        }
+        if slot.mode == ControllerMode::ActiveLearning && !slot.eligibility.is_empty() {
+            update_eligibility_traces(tmpl, slot, executed_action);
         }
         slot.pending_action = Some(executed_action);
         slot.pending_tick = tick;
@@ -1326,7 +1399,7 @@ impl CortexRuntime {
         Ok(())
     }
 
-    /// Stage 6: Apply bounded three-factor reward-modulated Hebbian eligibility-trace update.
+    /// Stage 6: Apply bounded three-factor advantage-modulated eligibility-trace update.
     /// Does nothing (returns zero update stats) if frozen, paused, evaluation, or no plasticity slab.
     pub fn apply_learning_budgeted(
         &mut self,
@@ -1334,7 +1407,7 @@ impl CortexRuntime {
         tick: u64,
     ) -> Result<LearningUpdateStats, CortexError> {
         let slot = self.agent_slot_mut(handle)?;
-        let executed = slot.pending_action.take().ok_or(CortexError::NoPendingOutcome)?;
+        let _executed = slot.pending_action.take().ok_or(CortexError::NoPendingOutcome)?;
         let reward = slot.last_reward;
         if slot.mode != ControllerMode::ActiveLearning
             || slot.weight_deltas.is_empty()
@@ -1351,6 +1424,19 @@ impl CortexRuntime {
             return Ok(stats);
         }
 
+        // Running baseline reduces bias in positive-offset reward environments while
+        // preserving full directional signal on zero-mean rewards.
+        let eff_reward = if slot.has_baseline {
+            let adv = reward - slot.reward_baseline;
+            slot.reward_baseline += 0.08 * adv;
+            // Blend raw reward and advantage so strong positive/negative rewards still move weights immediately.
+            (0.5 * reward + 0.5 * adv).clamp(-1.5, 1.5)
+        } else {
+            slot.reward_baseline = reward * 0.5;
+            slot.has_baseline = true;
+            reward
+        };
+
         let cfg = slot.learning;
         let e_len = slot.weight_deltas.len();
         let budget = cfg.max_updates_per_tick.min(e_len).max(1);
@@ -1358,8 +1444,6 @@ impl CortexRuntime {
         let mut updated = 0u32;
         let mut max_abs = 0.0f32;
         let mut l1 = 0.0f32;
-        // Apply reward update to HO edges targeting the executed action first, plus budgeted sweep.
-        let _ = executed;
         for step in 0..budget {
             let idx = (start + step) % e_len;
             let trace = slot.eligibility[idx];
@@ -1367,7 +1451,7 @@ impl CortexRuntime {
             if trace == 0.0 && old == 0.0 {
                 continue;
             }
-            let grad = cfg.learning_rate * reward * trace;
+            let grad = cfg.learning_rate * eff_reward * trace;
             let decayed = old * (1.0 - cfg.weight_decay);
             let next = (decayed + grad).clamp(-cfg.max_weight_delta, cfg.max_weight_delta);
             if next.is_finite() {
@@ -1419,6 +1503,10 @@ impl CortexRuntime {
             last_reward: slot.last_reward,
             last_selected_action: slot.last_selected,
             last_executed_action: slot.last_executed,
+            reward_baseline: slot.reward_baseline,
+            has_baseline: slot.has_baseline,
+            learn_cursor: slot.learn_cursor,
+            last_available_mask: slot.last_available_mask.clone(),
         })
     }
 
@@ -1451,21 +1539,40 @@ impl CortexRuntime {
         if !has_plasticity && !snap.eligibility_traces.is_empty() {
             return Err(CortexError::CorruptState);
         }
-        for &v in snap
-            .hidden_state
-            .iter()
-            .chain(&snap.weight_deltas)
-            .chain(&snap.eligibility_traces)
-            .chain(&snap.last_inputs)
-            .chain(&snap.last_outputs)
-        {
+        for &v in &snap.hidden_state {
+            if !v.is_finite() || v.abs() > 1.0001 {
+                return Err(CortexError::ValueOutOfRange);
+            }
+        }
+        for &v in &snap.weight_deltas {
+            if !v.is_finite() || v.abs() > MAX_ABS_WEIGHT {
+                return Err(CortexError::ValueOutOfRange);
+            }
+        }
+        for &v in &snap.eligibility_traces {
+            if !v.is_finite() || v.abs() > 4.0001 {
+                return Err(CortexError::ValueOutOfRange);
+            }
+        }
+        for &v in &snap.last_inputs {
+            if !v.is_finite() || v.abs() > MAX_ABS_INPUT {
+                return Err(CortexError::ValueOutOfRange);
+            }
+        }
+        for &v in &snap.last_outputs {
             if !v.is_finite() {
                 return Err(CortexError::NonFiniteValue);
             }
         }
+        if snap.last_selected_action.map_or(false, |a| a >= tmpl.output_count)
+            || snap.last_executed_action.map_or(false, |a| a >= tmpl.output_count)
+        {
+            return Err(CortexError::CorruptState);
+        }
         if !snap.last_reward.is_finite() || snap.last_reward.abs() > MAX_ABS_REWARD {
             return Err(CortexError::ValueOutOfRange);
         }
+        let out_count = tmpl.output_count;
         let h = self.create_agent(
             tmpl_handle,
             snap.stable_agent_id,
@@ -1488,6 +1595,12 @@ impl CortexRuntime {
         slot.last_reward = snap.last_reward;
         slot.last_selected = snap.last_selected_action;
         slot.last_executed = snap.last_executed_action;
+        slot.reward_baseline = if snap.reward_baseline.is_finite() { snap.reward_baseline } else { 0.0 };
+        slot.has_baseline = snap.has_baseline;
+        slot.learn_cursor = snap.learn_cursor;
+        if snap.last_available_mask.len() == out_count {
+            slot.last_available_mask.copy_from_slice(&snap.last_available_mask);
+        }
         Ok(h)
     }
 
@@ -1646,50 +1759,84 @@ fn forward_csr_pure(
     }
 }
 
-/// Update Hebbian eligibility traces for the selected action proposal.
-/// Only edges contributing to the executed output receive positive eligibility on HO;
-/// active IH/HH edges receive scaled presynaptic × postsynaptic traces.
-fn update_eligibility_traces(tmpl: &CompiledTemplate, slot: &mut AgentSlot, selected: usize) {
+/// Update three-factor policy-gradient eligibility traces using the **executed** action.
+/// - `HO`: `hidden_j * (one_hot(executed, a) - softmax_masked(out_buf)[a])`
+/// - `IH` / `HH`: local back-projected hidden credit `(1 - h_j^2) * sum_a out_err[a] * w_{j->a}`
+///   multiplied by presynaptic input/recurrent activation so feature layers actually adapt.
+fn update_eligibility_traces(tmpl: &CompiledTemplate, slot: &mut AgentSlot, executed: usize) {
     let decay = slot.learning.trace_decay;
     let ih_len = tmpl.ih_base_w.len();
     let hh_len = tmpl.hh_base_w.len();
     let ho_offset = ih_len + hh_len;
+    let o_len = tmpl.output_count;
 
-    // Update IH traces: pre = obs, post = hidden.
+    // Masked softmax over legal actions.
+    let mut max_s = f32::NEG_INFINITY;
+    for a in 0..o_len {
+        if slot.last_available_mask.get(a).copied().unwrap_or(true) && slot.out_buf[a] > max_s {
+            max_s = slot.out_buf[a];
+        }
+    }
+    let mut exps = [0.0f32; MAX_OUTPUTS];
+    let mut sum_e = 0.0f32;
+    if max_s.is_finite() {
+        for a in 0..o_len {
+            if slot.last_available_mask.get(a).copied().unwrap_or(true) {
+                let e = ((slot.out_buf[a] - max_s) * 2.0).clamp(-16.0, 0.0).exp();
+                exps[a] = e;
+                sum_e += e;
+            }
+        }
+    }
+    let inv_sum = if sum_e > 1e-8 { 1.0 / sum_e } else { 0.0 };
+    let mut out_err = [0.0f32; MAX_OUTPUTS];
+    for a in 0..o_len {
+        if slot.last_available_mask.get(a).copied().unwrap_or(true) {
+            let p = exps[a] * inv_sum;
+            let target = if a == executed { 1.0 } else { 0.0 };
+            out_err[a] = target - p;
+        }
+    }
+
+    // Back-project output policy credit onto hidden units.
+    let mut h_credit = [0.0f32; MAX_HIDDEN];
+    for dst in 0..o_len {
+        let err = out_err[dst];
+        let start = tmpl.ho_row_ptr[dst] as usize;
+        let end = tmpl.ho_row_ptr[dst + 1] as usize;
+        for e in start..end {
+            let src = tmpl.ho_src[e] as usize;
+            let idx = ho_offset + e;
+            let w = tmpl.ho_base_w[e] + slot.weight_deltas[idx];
+            h_credit[src] += err * w;
+            let pre = slot.hidden_state[src];
+            slot.eligibility[idx] = (slot.eligibility[idx] * decay + pre * err).clamp(-4.0, 4.0);
+        }
+    }
+
+    // Update IH traces using local derivative-scaled hidden credit.
     for dst in 0..tmpl.hidden_count {
-        let post = slot.hidden_state[dst];
+        let h = slot.hidden_state[dst];
+        let local = (1.0 - h * h).max(0.05) * h_credit[dst];
         let start = tmpl.ih_row_ptr[dst] as usize;
         let end = tmpl.ih_row_ptr[dst + 1] as usize;
         for e in start..end {
             let pre = slot.obs_buf[tmpl.ih_src[e] as usize];
-            let next = slot.eligibility[e] * decay + pre * post * 0.25;
-            slot.eligibility[e] = next.clamp(-4.0, 4.0);
+            slot.eligibility[e] = (slot.eligibility[e] * decay + pre * local).clamp(-4.0, 4.0);
         }
     }
-    // Update HH traces: pre = prev_hidden, post = hidden.
+    // Update HH traces.
     if tmpl.recurrent {
         for dst in 0..tmpl.hidden_count {
-            let post = slot.hidden_state[dst];
+            let h = slot.hidden_state[dst];
+            let local = (1.0 - h * h).max(0.05) * h_credit[dst] * 0.5;
             let start = tmpl.hh_row_ptr[dst] as usize;
             let end = tmpl.hh_row_ptr[dst + 1] as usize;
             for e in start..end {
                 let pre = slot.prev_hidden_state[tmpl.hh_src[e] as usize];
                 let idx = ih_len + e;
-                let next = slot.eligibility[idx] * decay + pre * post * 0.15;
-                slot.eligibility[idx] = next.clamp(-4.0, 4.0);
+                slot.eligibility[idx] = (slot.eligibility[idx] * decay + pre * local).clamp(-4.0, 4.0);
             }
-        }
-    }
-    // Update HO traces: only the selected action row gets reinforced (action-credit assignment).
-    for dst in 0..tmpl.output_count {
-        let post = if dst == selected { 1.0 } else { 0.0 };
-        let start = tmpl.ho_row_ptr[dst] as usize;
-        let end = tmpl.ho_row_ptr[dst + 1] as usize;
-        for e in start..end {
-            let pre = slot.hidden_state[tmpl.ho_src[e] as usize];
-            let idx = ho_offset + e;
-            let next = slot.eligibility[idx] * decay + pre * post;
-            slot.eligibility[idx] = next.clamp(-4.0, 4.0);
         }
     }
 }

@@ -7,7 +7,11 @@ use eidolith::cortex::{
 };
 use eidolith::hereditas::{recombine_v1, ProbabilityQ16, ReproductionKey, TraitRule};
 use eidolith::hyperion::{EntityId, FidelityTier, HyperionConfig, HyperionWorld};
-use eidolith::mnemosyne::{pack_noosphere_checkpoint, MemoryBudgetConfig, MemoryStore};
+use eidolith::mnemosyne::{
+    pack_noosphere_checkpoint, restore_memory_store_transactional, MemoryBudgetConfig, MemoryStore,
+    ENCP_SCHEMA_NOOSPHERE, SECTION_KIND_AGENT_MEMORY,
+};
+use eidolith::noosphere_checkpoint::{Checkpoint, Limits};
 use eidolith::synapse::inspect_agent;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
@@ -498,6 +502,38 @@ pub unsafe extern "C" fn eidolith_noosphere_encode_checkpoint_v1(
         }
         let dst = unsafe { std::slice::from_raw_parts_mut(out_bytes, bytes.len()) };
         dst.copy_from_slice(&bytes);
+        ERR_OK
+    }));
+    res.unwrap_or(ERR_PANIC)
+}
+
+/// # Safety
+/// `handle` and `bytes` must be valid for `byte_len` bytes. Live state is untouched on error.
+#[no_mangle]
+pub unsafe extern "C" fn eidolith_noosphere_restore_checkpoint_v1(
+    handle: *mut EidolithNoosphereHandle,
+    bytes: *const u8,
+    byte_len: usize,
+) -> i32 {
+    if handle.is_null() || bytes.is_null() {
+        return ERR_NULL;
+    }
+    if byte_len == 0 || byte_len > Limits::HARD.bytes {
+        return ERR_BAD_ARG;
+    }
+    let res = catch_unwind(AssertUnwindSafe(|| {
+        let h = unsafe { &mut *handle };
+        let raw = unsafe { std::slice::from_raw_parts(bytes, byte_len) };
+        let ck = match Checkpoint::open(raw, ENCP_SCHEMA_NOOSPHERE, Limits::HARD) {
+            Ok(c) => c,
+            Err(_) => return ERR_CORRUPT,
+        };
+        let Some(mem_sec) = ck.sections().find(|s| s.key.kind == SECTION_KIND_AGENT_MEMORY && s.key.shard == 0) else {
+            return ERR_CORRUPT;
+        };
+        if restore_memory_store_transactional(&mut h.mnemosyne, mem_sec.bytes).is_err() {
+            return ERR_CORRUPT;
+        }
         ERR_OK
     }));
     res.unwrap_or(ERR_PANIC)

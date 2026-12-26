@@ -24,7 +24,7 @@ use crate::hereditas::{Genome, GeneValue, LineageRecord, NeuralGenomeDescriptor}
 use crate::noosphere_checkpoint;
 use std::collections::BTreeMap;
 use std::fmt;
-use std::fs::{self, File};
+use std::fs::{self};
 use std::io::{self, Write};
 use std::path::Path;
 
@@ -749,7 +749,15 @@ pub fn decode_memory_store(bytes: &[u8]) -> Result<MemoryStore, MnemosyneError> 
     };
     let max_agents = cur.u32()? as usize;
     let count = cur.u32()? as usize;
-    if count > max_agents || max_agents > 1_000_000 {
+    if working_cap > 65_536
+        || spatial_cap > 65_536
+        || associative_cap > 65_536
+        || episodic_cap > 65_536
+        || social_cap > 65_536
+        || skill_cap > 65_536
+        || count > max_agents
+        || max_agents > 1_000_000
+    {
         return Err(MnemosyneError::Oversized);
     }
     let mut store = MemoryStore::new(MemoryBudgetConfig {
@@ -777,11 +785,16 @@ pub fn decode_memory_store(bytes: &[u8]) -> Result<MemoryStore, MnemosyneError> 
         let sn = cur.u32()? as usize;
         if sn > spatial_cap { return Err(MnemosyneError::Oversized); }
         for _ in 0..sn {
+            let cell_x = cur.i32()?;
+            let cell_y = cur.i32()?;
+            let tag_id = cur.u16()?;
+            let confidence = cur.f32_finite()?;
+            if !(0.0..=1.0).contains(&confidence) { return Err(MnemosyneError::OutOfRange); }
             mem.spatial.push(SpatialRecord {
-                cell_x: cur.i32()?,
-                cell_y: cur.i32()?,
-                tag_id: cur.u16()?,
-                confidence: cur.f32_finite()?,
+                cell_x,
+                cell_y,
+                tag_id,
+                confidence,
                 observed_tick: cur.u64()?,
                 expiry_tick: cur.u64()?,
                 provenance: Provenance::from_u8(cur.u8()?).ok_or(MnemosyneError::InvalidCodec)?,
@@ -816,12 +829,18 @@ pub fn decode_memory_store(bytes: &[u8]) -> Result<MemoryStore, MnemosyneError> 
         let son = cur.u32()? as usize;
         if son > social_cap { return Err(MnemosyneError::Oversized); }
         for _ in 0..son {
+            let other_actor = cur.u64()?;
+            let interactions = cur.u32()?;
+            let positive = cur.u32()?;
+            let negative = cur.u32()?;
+            let trust = cur.f32_finite()?;
+            if !(-1.0..=1.0).contains(&trust) { return Err(MnemosyneError::OutOfRange); }
             mem.social.push(SocialRecord {
-                other_actor: cur.u64()?,
-                interactions: cur.u32()?,
-                positive: cur.u32()?,
-                negative: cur.u32()?,
-                trust: cur.f32_finite()?,
+                other_actor,
+                interactions,
+                positive,
+                negative,
+                trust,
                 last_tick: cur.u64()?,
             });
         }
@@ -829,13 +848,20 @@ pub fn decode_memory_store(bytes: &[u8]) -> Result<MemoryStore, MnemosyneError> 
             let skn = cur.u32()? as usize;
             if skn > skill_cap { return Err(MnemosyneError::Oversized); }
             for _ in 0..skn {
+                let skill_id = cur.u16()?;
+                let version = cur.u16()?;
+                let proficiency = cur.f32_finite()?;
+                if !(0.0..=1.0).contains(&proficiency) { return Err(MnemosyneError::OutOfRange); }
                 mem.skills.push(SkillRecord {
-                    skill_id: cur.u16()?,
-                    version: cur.u16()?,
-                    proficiency: cur.f32_finite()?,
+                    skill_id,
+                    version,
+                    proficiency,
                     last_tick: cur.u64()?,
                 });
             }
+        }
+        if store.agents.contains_key(&owner) {
+            return Err(MnemosyneError::InvalidCodec);
         }
         store.agents.insert(owner, mem);
     }
@@ -871,6 +897,14 @@ pub fn encode_brain_snapshot(s: &AgentBrainSnapshot) -> Vec<u8> {
             out.extend_from_slice(&v.to_le_bytes());
         }
     }
+    // Additive BRN1 tail carrying learner baseline, cursor & last legal mask (backward compatible).
+    out.extend_from_slice(&s.reward_baseline.to_le_bytes());
+    out.push(u8::from(s.has_baseline));
+    out.extend_from_slice(&(s.learn_cursor as u32).to_le_bytes());
+    out.extend_from_slice(&(s.last_available_mask.len() as u32).to_le_bytes());
+    for &b in &s.last_available_mask {
+        out.push(u8::from(b));
+    }
     out
 }
 
@@ -898,6 +932,20 @@ pub fn decode_brain_snapshot(bytes: &[u8]) -> Result<AgentBrainSnapshot, Mnemosy
     let eligibility_traces = read_vec(&mut cur, 16_384)?;
     let last_inputs = read_vec(&mut cur, 1024)?;
     let last_outputs = read_vec(&mut cur, 1024)?;
+    let (reward_baseline, has_baseline, learn_cursor, last_available_mask) = if cur.pos < bytes.len() {
+        let rb = cur.f32_finite()?;
+        let hb = cur.u8()? != 0;
+        let lc = cur.u32()? as usize;
+        let mlen = cur.u32()? as usize;
+        if mlen > 1024 { return Err(MnemosyneError::Oversized); }
+        let mut mask = Vec::with_capacity(mlen);
+        for _ in 0..mlen {
+            mask.push(cur.u8()? != 0);
+        }
+        (rb, hb, lc, mask)
+    } else {
+        (0.0, false, 0, vec![true; last_outputs.len()])
+    };
     if cur.pos != bytes.len() { return Err(MnemosyneError::InvalidCodec); }
     Ok(AgentBrainSnapshot {
         version,
@@ -914,6 +962,10 @@ pub fn decode_brain_snapshot(bytes: &[u8]) -> Result<AgentBrainSnapshot, Mnemosy
         last_reward,
         last_selected_action: if sel_raw == u32::MAX { None } else { Some(sel_raw as usize) },
         last_executed_action: if exe_raw == u32::MAX { None } else { Some(exe_raw as usize) },
+        reward_baseline,
+        has_baseline,
+        learn_cursor,
+        last_available_mask,
     })
 }
 
@@ -1057,29 +1109,33 @@ pub fn pack_noosphere_checkpoint(
         .map_err(|_| MnemosyneError::CheckpointError)
 }
 
-/// Cross-platform atomic checkpoint file replacement: write temp in same dir -> `sync_all` -> rename.
+/// Cross-platform atomic checkpoint file replacement: unique temp file in same dir
+/// (`create_new`), `sync_all`, and atomic rename. Never deletes the live destination file on failure.
 pub fn write_checkpoint_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static SEQ: AtomicU64 = AtomicU64::new(0);
     let parent = path.parent().unwrap_or_else(|| Path::new("."));
     let file_name = path
         .file_name()
         .and_then(|n| n.to_str())
         .unwrap_or("checkpoint.encp");
-    let tmp_path = parent.join(format!(".{file_name}.{}.tmp", std::process::id()));
-    let mut file = File::create(&tmp_path)?;
-    file.write_all(bytes)?;
-    file.sync_all()?;
+    let seq = SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp_path = parent.join(format!(".{file_name}.{}.{seq}.tmp", std::process::id()));
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&tmp_path)?;
+    if let Err(e) = file.write_all(bytes).and_then(|_| file.sync_all()) {
+        drop(file);
+        let _ = fs::remove_file(&tmp_path);
+        return Err(e);
+    }
     drop(file);
     match fs::rename(&tmp_path, path) {
         Ok(()) => Ok(()),
         Err(e) => {
-            // On Windows, `rename` can fail if destination exists on older filesystems; replace safely.
-            let _ = fs::remove_file(path);
-            let retry = fs::rename(&tmp_path, path);
-            if retry.is_err() {
-                let _ = fs::remove_file(&tmp_path);
-                return Err(e);
-            }
-            retry
+            let _ = fs::remove_file(&tmp_path);
+            Err(e)
         }
     }
 }

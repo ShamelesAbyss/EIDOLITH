@@ -140,6 +140,12 @@ int32_t eidolith_noosphere_encode_checkpoint_v1(
     size_t byte_cap,
     size_t* out_len);
 
+/* Transactional restore of MNEMOSYNE + ENCP checkpoint bytes (leaves live state untouched on error). */
+int32_t eidolith_noosphere_restore_checkpoint_v1(
+    EidolithNoosphereHandle* handle,
+    const uint8_t* bytes,
+    size_t byte_len);
+
 #ifdef __cplusplus
 }
 #endif
