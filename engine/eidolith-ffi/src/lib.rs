@@ -7,6 +7,7 @@ pub mod horizon_v2;
 #[cfg(feature = "cosmogenesis-v4")]
 pub mod cosmogenesis_v4;
 pub mod leviathan_v1;
+pub mod noosphere_v1;
 pub mod runtime_v2;
 pub mod worldforge_v1;
 

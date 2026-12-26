@@ -1,0 +1,16 @@
+{
+  "manifest_version": 1,
+  "release_target": "EIDOLITH v0.5.0 NOOSPHERE",
+  "baseline_sha": "df648a1e032a4903f7773ceb5f142f5d1baca695",
+  "pr10_foundation_sha": "a2b6b67d9aaf63a29baa72995000f9e4f0aae4d1",
+  "trials": [
+    { "id": "N01", "name": "CORTEX correctness & scale", "counts": [100, 500, 1000, 5000, 10000], "templates": ["32n_sparse", "128n_8fan", "256n_8fan"] },
+    { "id": "N02", "name": "HYPERION execution", "workers": [1, 2, 4, 8], "items": 16384 },
+    { "id": "N03", "name": "HEREDITAS generations", "population": 32, "generations": 24, "control": "neutral_fitness" },
+    { "id": "N04", "name": "MNEMOSYNE storage & reopen", "counts": [100, 1000, 10000] },
+    { "id": "N05", "name": "BIOSPHERE II world scale", "sides": [256, 512, 1024, 2048, 4096] },
+    { "id": "N06", "name": "SYNAPSE overhead & hash parity", "ticks": 64, "agents": 64 },
+    { "id": "N07", "name": "Integrated civilization stress", "agents": 256, "ticks": 64 },
+    { "id": "N08", "name": "Resilience, soak & platform limits", "soak_seconds": 3, "physical_fold_fps": "UNMEASURED" }
+  ]
+}
