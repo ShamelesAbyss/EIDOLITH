@@ -1,66 +1,173 @@
 <p align="center"><img src="docs/brand/zenith.svg" width="100%" alt="EIDOLITH — From mathematics, worlds emerge."></p>
 
 <p align="center">
-  <b>Independent procedural game engine by Shameless Abyss</b><br>
-  Rust · C11 / C++17 · Vulkan · Android ARM64<br><br>
-  <a href="#downloads">Downloads</a> · <a href="#capabilities">Capabilities</a> · <a href="#getting-started">Quick start</a> · <a href="#visual-gallery">Gallery</a> · <a href="#architecture">Architecture</a> · <a href="#performance--evidence">Evidence</a> · <a href="https://github.com/ShamelesAbyss/EIDOLITH/actions">CI</a> · <a href="LICENSE">Apache 2.0</a>
+  <b>EIDOLITH v0.5.0 | NOOSPHERE — The Engine of Evolving Worlds and Artificial Minds</b><br>
+  Independent procedural &amp; adaptive-simulation engine by Shameless Abyss<br>
+  Pure Safe Rust (<code>#![forbid(unsafe_code)]</code> · Zero External Crates) · C11 / C++17 · Vulkan · Android ARM64<br><br>
+  <a href="#downloads">Downloads</a> · <a href="#noosphere-architecture">Architecture</a> · <a href="#capabilities">Capabilities</a> · <a href="#getting-started">Quick start</a> · <a href="#visual-gallery">Gallery</a> · <a href="#performance--evidence">Evidence</a> · <a href="https://github.com/ShamelesAbyss/EIDOLITH/actions">CI</a> · <a href="LICENSE">Apache 2.0</a>
 </p>
 
-**Carve a staircase across a region boundary. Breach a wet-clay bank beneath a perched lake. Watch the timber span fracture, the light flood in, and the sound echo down the cavern.** Travel thousands of tiles away, close the process, and return — every change is still yours while a same-seed twin remains untouched.
+**From mathematics, worlds emerge. From worlds, intelligence evolves.**
 
-**[EIDOLITH v0.5.0 · NOOSPHERE](docs/release-v0.5.0.md)** extends **[v0.4.0 · LEVIATHAN](docs/release-v0.4.0.md)** with six coordinated, zero-dependency, pure safe-Rust subsystems for evolving worlds and adaptive artificial minds: **CORTEX** (adaptive neural controllers), **HYPERION** (persistent deterministic worker pool & 8-phase multi-region scheduler), **HEREDITAS** (genomes, lineages & neuroevolution), **MNEMOSYNE** (bounded memory & transactional `MNM1`/`ENCP` persistence), **BIOSPHERE II** (sparse `4096×4096` top-down hydrology/fire/ecology + side-view adapter), and **SYNAPSE** (read-only neural & simulation observability), plus the additive [`eidolith_noosphere_v1.h`](engine/eidolith-ffi/include/eidolith_noosphere_v1.h) C11/C++17 SDK. See [Architecture](docs/noosphere/NOOSPHERE-ARCHITECTURE.md) · [Benchmarks](docs/noosphere/NOOSPHERE-BENCHMARKS.md) · [Compatibility](docs/noosphere/NOOSPHERE-COMPATIBILITY-AND-MIGRATION.md) · [Acceptance Ledger](docs/noosphere/NOOSPHERE-ACCEPTANCE-LEDGER.md). Physical Pixel 10 Pro Fold presentation FPS remains **`UNMEASURED`**.
+**[EIDOLITH v0.5.0 · NOOSPHERE](docs/release-v0.5.0.md)** transforms EIDOLITH into a unified computational foundation for persistent worlds, ecological processes, and independently adapting artificial organisms — while preserving 100% of **[v0.4.0 · LEVIATHAN](docs/release-v0.4.0.md)**, **[v0.3.0 · INFINITUM](docs/release-v0.3.0.md)**, and **[v0.2.0 · CONVERGENCE](docs/release-v0.2.0.md)** APIs, save formats, and C ABIs.
 
-**[EIDOLITH v0.4.0 · LEVIATHAN](docs/release-v0.4.0.md)** adds swept multi-projectile collision, melee and parry resolution, articulated bosses, tiered creature AI and reactive terrain. [Run the C11 host](engine/eidolith-ffi/tests/leviathan_v1.c) or measure a scenario with `cargo run --manifest-path engine/eidolith/Cargo.toml --release --example leviathan_benchmark_suite`. These benchmarks measure host simulation time. Physical Android presentation remains unmeasured.
+Six coordinated, zero-dependency, deterministic Rust subsystems ship behind an additive versioned C11/C++17 SDK ([`eidolith_noosphere_v1.h`](engine/eidolith-ffi/include/eidolith_noosphere_v1.h) · [`eidolith_noosphere.hpp`](engine/eidolith-ffi/include/eidolith_noosphere.hpp)):
 
-EIDOLITH **`v0.3.0 | INFINITUM`** builds on **`v0.2.0 | CONVERGENCE`** with **Lumen** atmosphere & material shading, **Resonance** terrain-occluded acoustics & audio bus mixing, **Kinetics 2D** rigid-body swept CCD, **Creator Content Packs**, a **coupled end-to-end expedition**, and **Universalis U1/U2/U3** 3D volumetric meshing, multi-LOD & cube-sphere coordinates — all zero-external-dependency Rust with portable C11/C++17 SDKs.
+- **CORTEX** — Shared CSR neural templates, contiguous per-agent state slabs (`632 B/agent` at `20,000` frozen `32n` recurrent agents), `1/2/4/8`-thread bit-exact batching, and masked-softmax three-factor policy-gradient eligibility-trace learning.
+- **HYPERION** — Persistent bounded `HyperionExecutor` worker pool (`4.4×` faster than per-call scoped threads at `8t`) with RAII panic-unwind safety and an 8-phase deterministic multi-region scheduler (`Full/Reduced/Dormant/RegionalAggregate`).
+- **HEREDITAS** — Versioned `GenomeSchema` (numeric + categorical + dominance), `NeuralGenomeDescriptor`, asexual/sexual recombination, `LineageRegistry`, diversity metrics, and selection/control research harnesses.
+- **MNEMOSYNE** — Six bounded typed memory banks, strict privacy boundaries, range-gated social transfer, `MNM1` v2 + `v1 → v2` migration, backward-compatible `BRN1` learner-state persistence, transactional restore, and crash-safe atomic file commits.
+- **BIOSPHERE II** — `TopDownElevation` sparse `4096×4096` qualified (`8192×8192` stretch) worlds with monotone hydrology, exact integer conservation, fire/lava/ice/regrowth, directional sensing, `BSP2` sparse deltas, plus `SideViewBiosphereAdapter` over `LivingTerrainWorld2D`.
+- **SYNAPSE** — Strictly read-only neural/world snapshots (`+4.7%` overhead with sampled hashing, exact disabled==enabled state hash parity), bounded `GraphPacket` + LUMEN II `OverlayQuad` projection, `FlightRecorder`, and JSON/CSV export.
 
-<p align="center"><img src="docs/brand/eclipse.jpg" width="100%" alt="Eclipse, EIDOLITH brand artwork of a crystal suspended over a lake between two auroras"><br><sub>ECLIPSE &nbsp; / &nbsp; Brand artwork · <a href="#visual-gallery">See real engine output ↓</a></sub></p>
+<p align="center"><img src="docs/brand/eclipse.jpg" width="100%" alt="Eclipse, EIDOLITH brand artwork of a crystal suspended over a lake between two auroras"><br><sub>ECLIPSE &nbsp; / &nbsp; Brand artwork (not real-time engine output) · <a href="#visual-gallery">See real engine output ↓</a></sub></p>
 
 ## Downloads
 
-[LEVIATHAN source and SDK releases](https://github.com/ShamelesAbyss/EIDOLITH/releases) · [C API](engine/eidolith-ffi/include/eidolith_leviathan_v1.h) · [Host measurements](docs/release-v0.4.0.md)
+Official **`EIDOLITH v0.5.0 | NOOSPHERE`** packages ([Release page](https://github.com/ShamelesAbyss/EIDOLITH/releases/tag/v0.5.0)):
 
-### Previous packages
+| Package | Target / Purpose | Download |
+| --- | --- | --- |
+| **Windows x64 SDK** | MSVC 2022 (`eidolith_ffi.lib` + C11/C++17 headers + examples) | [`EIDOLITH-SDK-v0.5.0-Windows-x86_64.zip`](https://github.com/ShamelesAbyss/EIDOLITH/releases/download/v0.5.0/EIDOLITH-SDK-v0.5.0-Windows-x86_64.zip) |
+| **Linux x64 SDK** | Ubuntu 24.04 CI (`libeidolith_ffi.a`, `-fsanitize=undefined` verified) | [`EIDOLITH-SDK-v0.5.0-Linux-x86_64.tar.gz`](https://github.com/ShamelesAbyss/EIDOLITH/releases/download/v0.5.0/EIDOLITH-SDK-v0.5.0-Linux-x86_64.tar.gz) |
+| **Android ARM64 SDK** | NDK `27.2.12479018` (`arm64-v8a`, 16 KiB aligned, zero 3D symbols) | [`EIDOLITH-SDK-v0.5.0-Android-arm64.zip`](https://github.com/ShamelesAbyss/EIDOLITH/releases/download/v0.5.0/EIDOLITH-SDK-v0.5.0-Android-arm64.zip) |
+| **Engine Source** | Exact tagged `v0.5.0` repository archive | [`EIDOLITH-Engine-v0.5.0-Source.zip`](https://github.com/ShamelesAbyss/EIDOLITH/releases/download/v0.5.0/EIDOLITH-Engine-v0.5.0-Source.zip) |
+| **Documentation** | Full NOOSPHERE docs, consumer migration guide & release notes | [`EIDOLITH-Documentation-v0.5.0.zip`](https://github.com/ShamelesAbyss/EIDOLITH/releases/download/v0.5.0/EIDOLITH-Documentation-v0.5.0.zip) |
+| **Benchmark Results** | Raw Grand Trials (incl. 10-min soak), 5-cohort study & LEVIATHAN logs | [`EIDOLITH-Benchmark-Results-v0.5.0.zip`](https://github.com/ShamelesAbyss/EIDOLITH/releases/download/v0.5.0/EIDOLITH-Benchmark-Results-v0.5.0.zip) |
+| **Release Manifest** | Machine-readable commit, toolchain, sizes & SHA-256 digests | [`RELEASE-MANIFEST-v0.5.0.json`](https://github.com/ShamelesAbyss/EIDOLITH/releases/download/v0.5.0/RELEASE-MANIFEST-v0.5.0.json) |
+| **Checksums** | Verified SHA-256 digests for all release assets | [`SHA256SUMS`](https://github.com/ShamelesAbyss/EIDOLITH/releases/download/v0.5.0/SHA256SUMS) |
 
-**[v0.3.0 · INFINITUM](https://github.com/ShamelesAbyss/EIDOLITH/releases/tag/v0.3.0)** remains available for hosts using the previous SDK. ([`v0.2.0 · CONVERGENCE`](https://github.com/ShamelesAbyss/EIDOLITH/releases/tag/v0.2.0) remains immutable.)
+> **Horizon Lab signing & mobile status** · Horizon Lab `v0.5.0` (`versionCode = 8`, `versionName = "0.5.0-noosphere"`) builds cleanly in CI (`:sample:assembleDebug`) with 16 KiB ELF alignment and zero 3D symbols, but QA keystore signing remains **`BLOCKED_EXTERNAL`** (owner-controlled keystore password not configured on build host). Physical Pixel 10 Pro Fold presentation FPS and thermals remain **`UNMEASURED`**.
 
-| Start here | Package |
-| --- | --- |
-| Build a native host | [Windows x64](https://github.com/ShamelesAbyss/EIDOLITH/releases/download/v0.3.0/EIDOLITH-SDK-v0.3.0-Windows-x86_64.zip) · [Linux x64](https://github.com/ShamelesAbyss/EIDOLITH/releases/download/v0.3.0/EIDOLITH-SDK-v0.3.0-Linux-x86_64.tar.gz) · [Android ARM64](https://github.com/ShamelesAbyss/EIDOLITH/releases/download/v0.3.0/EIDOLITH-SDK-v0.3.0-Android-arm64.zip) |
-| Hear the audio engine | [Audio Lab WAVs · 48 kHz Stereo](https://github.com/ShamelesAbyss/EIDOLITH/releases/download/v0.3.0/EIDOLITH-Audio-Lab-v0.3.0.zip) |
-| Audit the release | [Source](https://github.com/ShamelesAbyss/EIDOLITH/releases/download/v0.3.0/EIDOLITH-Engine-v0.3.0-Source.zip) · [Docs](https://github.com/ShamelesAbyss/EIDOLITH/releases/download/v0.3.0/EIDOLITH-Documentation-v0.3.0.zip) · [Benchmarks](https://github.com/ShamelesAbyss/EIDOLITH/releases/download/v0.3.0/EIDOLITH-Benchmark-Results-v0.3.0.zip) · [Manifest](https://github.com/ShamelesAbyss/EIDOLITH/releases/download/v0.3.0/RELEASE-MANIFEST-v0.3.0.json) · [SHA256SUMS](https://github.com/ShamelesAbyss/EIDOLITH/releases/download/v0.3.0/SHA256SUMS) |
-| Explore on Android 8+ | Latest signed public APK: [Horizon Lab v0.1.0 · ARM64](https://github.com/ShamelesAbyss/EIDOLITH/releases/download/v0.1.0-long-horizon/EIDOLITH-Horizon-Lab-v0.1.0-arm64.apk) *(see note below)* |
+### Previous immutable releases
 
-> **Horizon Lab signing status** · Horizon Lab `v0.3.0` (`versionCode = 6`, `versionName = "0.3.0-infinitum"`) builds cleanly, passes 16 KiB ZIP/ELF alignment, and carries `0` 3D symbols, but QA keystore signing remains `BLOCKED_EXTERNAL` because the keystore password is not configured on this host.
+- **[v0.4.0 · LEVIATHAN](https://github.com/ShamelesAbyss/EIDOLITH/releases/tag/v0.4.0)** — swept multi-projectile collision, melee/parry combat, articulated bosses, tiered ecosystem AI, reactive terrain, LUMEN II.
+- **[v0.3.0 · INFINITUM](https://github.com/ShamelesAbyss/EIDOLITH/releases/tag/v0.3.0)** — Lumen atmosphere, Resonance acoustics & WAV lab, Kinetics 2D, Content Packs, Universalis 3D prototype.
+- **[v0.2.0 · CONVERGENCE](https://github.com/ShamelesAbyss/EIDOLITH/releases/tag/v0.2.0)** — WorldForge VI (Cosmogenesis) & VII (Overdrive) consolidation.
+
+## NOOSPHERE Architecture
+
+```text
+                HOST / GAME RULES / CONTENT
+          (configure, sense, propose, validate, commit)
+                           |
+      HYPERION — 8-phase scheduler, worker pool, entities, regions
+           |                        |                     |
+        CORTEX                 BIOSPHERE II       LEVIATHAN core
+   (adaptive neural)      (elevation + side-view) (physics/combat/eco)
+           |                        |                     |
+       MNEMOSYNE               HEREDITAS          WorldForge / ELT1
+  (memory + ENCP/MNM1)   (genomes + lineages)    (region storage)
+           \______________________/_______________________/
+                                  |
+                               SYNAPSE
+                    (read-only snapshots & packets)
+                                  |
+                  LUMEN II / C11-C++17 SDK / Android
+```
+
+Deep dives: [Architecture](docs/noosphere/NOOSPHERE-ARCHITECTURE.md) · [CORTEX](docs/noosphere/CORTEX-NEURAL-RUNTIME.md) · [HYPERION](docs/noosphere/HYPERION-SIMULATION-SCHEDULER.md) · [HEREDITAS](docs/noosphere/HEREDITAS-NEUROEVOLUTION.md) · [MNEMOSYNE](docs/noosphere/MNEMOSYNE-PERSISTENCE.md) · [BIOSPHERE II](docs/noosphere/BIOSPHERE-II-LARGE-WORLD-SIMULATION.md) · [SYNAPSE](docs/noosphere/SYNAPSE-OBSERVABILITY.md) · [Consumer Migration (Astra & Aliyah)](docs/noosphere/NOOSPHERE-COMPATIBILITY-AND-MIGRATION.md) · [Capability Matrix](docs/noosphere/NOOSPHERE-CAPABILITY-MATRIX.md) · [Acceptance Ledger](docs/noosphere/NOOSPHERE-ACCEPTANCE-LEDGER.md).
 
 ## Capabilities
 
 | Subsystem | Status | Scope |
 | --- | --- | --- |
-| **WorldForge I–VII** (Continental, Discovery, Horizon, Cosmogenesis, Overdrive) | **Supported (2D)** | Seamless deep furnace wave, 35 staged passes, 32 `CosmoMatter`, `EHS1` & `EHS2` stores |
-| **LUMEN** (`eidolith::lumen_atmosphere`) | **Supported (2D)** | 5-regime continuous biome weights, hysteresis sky blending, 32-material appearance, lit cross-sections |
-| **RESONANCE** (`eidolith::resonance_acoustics`) | **Verified (Offline DSP)** | Terrain ray-cast occlusion, cavern reverb, 6-bus `BusMixer`, deduplicator, ambience beds, WAV export + C ABI hook |
-| **KINETICS 2D** (`eidolith::kinetic_bodies`) | **Supported (2D)** | Swept CCD anti-tunneling, `BreakableLink`, buoyancy, 4-pass stack, `TriggerTracker`, `EK2D` v1 codec |
-| **Creator Content Packs** (`eidolith::content_pack`) | **Supported** | Validated `ContentPackV1` schemas allowing distinct game rulesets on the unchanged core |
-| **Coupled Expedition** (`eidolith::infinitum_expedition`) | **Experimental Integrated** | End-to-end real `WorldPlan` site uniting Alchemy, incremental Lighting, Kinetics, AI, Biosphere & Audio |
-| **Vulkan Compute** (`cosmo_render.comp.spv`) | **Verified (RTX 4070)** | Discrete GPU compute dispatch & pixel readback |
-| **UNIVERSALIS U1/U2/U3** (`eidolith-cosmogenesis-3d`) | **Prototype Only** | 6-face neighbor-culled mesher, multi-LOD, swept 3D CCD, cube-sphere coords; excluded from 2D Android |
-| **Physical Fold qualification** | **Unmeasured on v0.3.0** | Requires owner Pixel 10 Pro Fold (GrapheneOS, touch-only) |
+| **CORTEX** (`eidolith::cortex`) | **Supported (CPU ref)** | CSR neural templates (`32n..512n`), contiguous slabs, `1/2/4/8t` parity, policy-gradient eligibility traces, `BRN1` persistence |
+| **HYPERION** (`eidolith::hyperion`) | **Supported** | Persistent `HyperionExecutor` (panic-safe RAII recovery), 8-phase deterministic tick, atomic migrations, fairness aging |
+| **HEREDITAS** (`eidolith::hereditas`) | **Supported** | v1 `recombine_v1` + v2 `GenomeSchema`, dominance, `NeuralGenomeDescriptor`, `LineageRegistry`, diversity, selection harness |
+| **MNEMOSYNE** (`eidolith::mnemosyne`) | **Supported** | 6 bounded typed memory banks, privacy boundary, `MNM1` `v1→v2` migration, transactional restore, cross-platform atomic writes |
+| **BIOSPHERE II** (`eidolith::biosphere_v2`) | **Supported (`4096²`) / Experimental (`8192²`)** | Sparse `TopDownElevation` hydrology/fire/lava/ice/regrowth, exact integer conservation, `BSP2` deltas, `SideViewBiosphereAdapter` |
+| **SYNAPSE** (`eidolith::synapse`) | **Supported** | Read-only snapshots, `+4.7%` sampled telemetry, exact hash parity, LUMEN II overlays, `FlightRecorder`, JSON/CSV export |
+| **NOOSPHERE C11/C++17 SDK** (`eidolith_noosphere_v1`) | **Supported (Win/Linux/Android)** | Opaque handles, two-call capacity queries, checkpoint restore, zero changes to `v0.4.0` ABIs |
+| **LEVIATHAN Core** (`kinetics_v2`, `projectiles`, `combat`, `ecosystem`, `boss_engine`, `living_terrain`, `lumen_v2`) | **Supported (2D)** | Preserved & regression-tested (`eco_tiered_100` `12.1 µs`, `proj_storm_1000` `156.0 µs`, `living_terrain` `174.6 µs`) |
+| **WorldForge I–VII, LUMEN, RESONANCE, Content Packs** | **Supported (2D)** | 35 staged passes, 32 `CosmoMatter`, `EHS1`/`EHS2`, ray-cast acoustics & WAV export, `ContentPackV1` |
+| **Vulkan Compute & LUMEN II Shaders** | **Verified (RTX 4070 / lavapipe CI)** | Discrete GPU dispatch & software Vulkan sample |
+| **UNIVERSALIS U1/U2/U3** (`eidolith-cosmogenesis-3d`) | **Prototype Only** | Excluded from default 2D Android runtime & SDK |
+| **GPU Neural Inference** | **Not Implemented** | Deterministic CPU reference backend is authoritative |
+| **Physical Pixel 10 Pro Fold** | **Unmeasured on v0.5.0** | Requires physical device attached for FPS & thermal profiling |
 
 ## Getting started
 
 ```sh
-# Generate 3 playable Resonance WAV files (48 kHz stereo PCM)
-cargo run --manifest-path engine/eidolith/Cargo.toml --locked --offline --release --example resonance_lab_wav -- ./audio_out
+# Run all 7 NOOSPHERE quickstart examples (CORTEX, HYPERION, HEREDITAS, MNEMOSYNE, BIOSPHERE II, SYNAPSE)
+cargo run --manifest-path engine/eidolith/Cargo.toml --release --example noosphere_quickstart_examples
 
-# Run the coupled end-to-end Infinitum expedition (WAV + before/after + lit Lumen PPM)
-cargo run --manifest-path engine/eidolith/Cargo.toml --locked --offline --release --example infinitum_expedition_demo -- ./exp_out
+# Run the 8-seed 5-cohort learning study (Untrained, Frozen, Random, Patrol, Adaptive Neural)
+cargo run --manifest-path engine/eidolith/Cargo.toml --release --example noosphere_civilization_scenario
 
-# Render the Universalis 3D volumetric triptych (lit / normal / depth)
-cargo run --manifest-path engine/eidolith-cosmogenesis-3d/Cargo.toml --locked --offline --release --example universalis_3d_lab -- ./lab3d_out
+# Validate all 4 consumer workloads (DEMIURGE, NOEMA, VESPERWAKE, Tactical)
+cargo run --manifest-path engine/eidolith/Cargo.toml --release --example noosphere_consumer_validation
+
+# Run the expanded Grand Trials (N01-N08; pass --soak-secs 600 for the 10-minute sustained soak)
+cargo run --manifest-path engine/eidolith/Cargo.toml --release --example noosphere_grand_trials -- --soak-secs 600
+
+# Run LEVIATHAN regression benchmarks
+cargo run --manifest-path engine/eidolith/Cargo.toml --release --example leviathan_benchmark_suite
 ```
 
-[SDK quick start](docs/sdk-quickstart.md) · [Infinitum acceptance ledger](docs/infinitum-acceptance.md) · [v0.3.0 release notes](docs/release-v0.3.0.md) · [Android host guide](android/README.md)
+### Minimal C11 integration (`eidolith_noosphere_v1.h`)
+
+```c
+#include "eidolith_noosphere_v1.h"
+
+EidolithNoosphereConfigV1 cfg = {0};
+cfg.abi_version = EIDOLITH_NOOSPHERE_ABI_VERSION;
+cfg.struct_size = sizeof(cfg);
+cfg.world_seed = 20261226ULL;
+cfg.world_width = 256;
+cfg.world_height = 256;
+cfg.max_agents = 64;
+cfg.max_resident_regions = 32;
+cfg.max_dirty_bio_chunks = 16;
+
+EidolithNoosphereHandle* h = eidolith_noosphere_create_v1(&cfg);
+uint32_t idx = 0, gen = 0;
+eidolith_noosphere_spawn_agent_v1(h, 1001ULL, 15, 10, 1, &idx, &gen);
+eidolith_noosphere_step_v1(h);
+eidolith_noosphere_destroy_v1(h);
+```
+
+Windows MSVC linking requires `ws2_32.lib userenv.lib ntdll.lib bcrypt.lib synchronization.lib`; Linux uses `-ldl -lpthread -lm`; Android NDK uses `-ldl -lm` with `-Wl,-z,max-page-size=16384`. See [SDK quick start](docs/sdk-quickstart.md) · [Migration guide](docs/noosphere/NOOSPHERE-COMPATIBILITY-AND-MIGRATION.md) · [Android host guide](android/README.md).
+
+<img src="docs/brand/rift.svg" width="100%" alt="">
+
+## Performance & evidence
+
+All host measurements on **Windows 11 `x86_64`, Intel Core i9-14900HX (32 logical), 31.8 GiB RAM, NVIDIA RTX 4070 Laptop GPU** (`rustc 1.100.1 --release`):
+
+### NOOSPHERE Grand Trials (N01–N08)
+
+| Trial | Measurement | Result |
+| --- | --- | ---: |
+| **N01** | `32n` recurrent frozen (`10,000` / `20,000` agents) | p50 `20.3 ms` (`6.32 MB`) / p50 `39.4 ms` (`12.64 MB`, **`632 B/agent`**) |
+| **N01** | `32n` active learning (`1,000` agents) · `512n` frozen (`250`) | p50 `8.0 ms` (`3.41 MiB`) · p50 `6.9 ms` (`1.11 MiB`) |
+| **N02** | `HyperionExecutor` vs scoped `parallel.rs` (`16,384` items, `8t`) | **`295 µs` vs `1,308 µs` (`4.4×`)**, exact hash parity `b5406d5f7dd723ee` |
+| **N03** | `HEREDITAS` 24-gen selection vs neutral control | selected `0.990` vs control `0.251` (`max_gen = 17`) |
+| **N04** | `MNEMOSYNE` `10,000` agents + `20×` atomic cold reopen | `640 KB` encoded (`7.2 ms` enc / `14.5 ms` dec), `20/20` reopen `PASS` |
+| **N05** | `BIOSPHERE II` `4096×4096` qualified / `8192×8192` stretch | `16.8M` / `67.1M` addr cells · `9,360 B` RAM · `8,799 B` delta · **`0` water drift** |
+| **N06** | `SYNAPSE` overhead (`64` agents × `64` ticks, hash/16t) | **`+4.7%`**, exact disabled==enabled state hash parity |
+| **N07** | Integrated `256` agents (`128` Full + `64` Reduced + `64` Dormant) | `9,472` decisions in `31.60 ms` (**`299,722 decisions/s`**) |
+| **N08** | **`10-minute` (`600.00 s`) continuous 6-system soak** | `567,625` ticks · **`0 B` tracked mem growth** (`447,772 B`) · `max_dL1=23.638` · **`0` drift** |
+
+### 5-Cohort Multi-Seed Learning Study (`8` seeds × `240` ticks × `32` agents)
+
+| Cohort | Mean Net Energy | Mean Forage Harvested | Mean `dL1` |
+| --- | ---: | ---: | ---: |
+| `1_untrained_neural` / `2_frozen_neural` | `-6,416.2` | `74,049.5` | `0.000` |
+| `3_random_legal` | `-3,335.6` | `265,249.5` | `0.000` |
+| `4_deterministic_patrol` | `-7,375.0` | `35,900.0` | `0.000` |
+| **`5_adaptive_neural`** | **`-1,516.9`** | **`319,224.0`** | **`5.844`** |
+
+### Historical LEVIATHAN & WorldForge Verification
+
+| Measurement | Result | Notes |
+| --- | ---: | --- |
+| **LEVIATHAN `eco_tiered_100` / `proj_storm_1000` / `living_terrain`** | `12.1 µs` / `156.0 µs` / `174.6 µs` | `v0.5.0` release regression suite (`parallel_determ bit_exact=true`) |
+| **1,048,576** edits (cold reopen, 2 processes) | `1.75 s` write / `1.13 s` verify | `3.01 MiB` disk, `5.00 MiB` tracked peak, **`0` mismatches** (`v0.3.0`) |
+| **10,000,000** edits (cold reopen, 2 processes) | `13.40 s` write / `5.71 s` verify | `20,195,988 B` disk, `10.00 MiB` tracked peak, **`0` mismatches** (`v0.3.0`) |
+| **RTX 4070** Vulkan compute dispatch | `PASS` | `cosmo_render.comp.spv` (`9,920 B`), `sentinel255=(255,0,255)` |
+
+> Engine-tracked memory counters exclude driver, JNI, and OS RSS allocations. During the 10-minute laptop soak, interval throughput settled `3,591 → 850 → 494` ticks/s with flat `447,772 B` tracked memory. Full disclosures and reproduction commands: [NOOSPHERE-BENCHMARKS.md](docs/noosphere/NOOSPHERE-BENCHMARKS.md) · [Changelog](CHANGELOG.md).
 
 <img src="docs/brand/rift.svg" width="100%" alt="">
 
@@ -96,23 +203,6 @@ CPU software perspective render of a terraced two-brick volumetric canyon with a
 <img src="docs/assets/worldforge-sections.svg" width="100%" alt="Two sampled Continental cross-sections showing the surface, cave networks and deep strata.">
 
 </details>
-
-<img src="docs/brand/rift.svg" width="100%" alt="">
-
-## Performance & evidence
-
-All host measurements on **Windows 11 `x86_64`, Intel Core i9-14900HX, NVIDIA RTX 4070 Laptop GPU** against **`v0.3.0`**:
-
-| Measurement | Result | Notes |
-| --- | ---: | --- |
-| **1,048,576** edits (cold reopen, 2 processes) | `1.75 s` write / `1.13 s` verify | `3.01 MiB` disk, `5.00 MiB` tracked peak, `startup_files=3`, **`0` mismatches** |
-| **10,000,000** edits (cold reopen, 2 processes) | `13.40 s` write / `5.71 s` verify | `20,195,988 B` disk, `10.00 MiB` tracked peak, `startup_files=3`, **`0` mismatches** |
-| **10,000-seed** descriptor survey | `496.1 ms` | `10,000/10,000` bounded, `max=12,752 B`, `left=5,022 / right=4,969` |
-| **RTX 4070** Vulkan compute dispatch | `PASS` | `cosmo_render.comp.spv` (`9,920 B`), `sentinel255=(255,0,255)` readback verified |
-| **Resonance Audio Lab** (48 kHz stereo PCM) | `4 WAVs` | `open_rms=0.0391`, `occ_rms=0.0092 (tiles=4)`, `cav_rms=0.0373 (encl=0.82)` |
-| **Universalis 3D Lab** (2 bricks, `EU3D` v1) | `2,048 tris` | `8,192` round-tripped edits, full 6-face neighbor-culled mesh + seam negative control |
-
-Engine-tracked memory counters exclude driver, JNI, and OS RSS allocations. See [Infinitum acceptance](docs/infinitum-acceptance.md) · [v0.3.0 release notes](docs/release-v0.3.0.md) · [Changelog](CHANGELOG.md).
 
 <img src="docs/brand/rift.svg" width="100%" alt="">
 

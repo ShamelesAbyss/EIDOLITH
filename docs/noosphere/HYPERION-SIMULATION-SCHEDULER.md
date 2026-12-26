@@ -4,7 +4,7 @@ Module: `engine/eidolith/src/hyperion.rs` (preserves `parallel.rs` and `agent_bu
 
 ## `HyperionExecutor` (Persistent Worker Pool)
 - Long-lived `std::thread` pool (`1..=16` configurable workers, zero per-tick thread creation).
-- Bounded queue returning `HyperionError::QueueFull` under backpressure; supports `cancel_pending()` / `clear_cancel()` and panic containment (`WorkerPanicked`).
+- Bounded queue returning `HyperionError::QueueFull` under backpressure; supports `cancel_pending()` / `clear_cancel()`, RAII `BatchChunkGuard` panic-unwind ordering (guaranteeing `WorkerPanicked` classification and preventing condvar deadlock), and full-generation `recover_workers()`.
 - `map_indexed_deterministic` and zero-clone `map_shared_deterministic` sort chunk results by starting index before merge, guaranteeing bit-exact parity across `1/2/4/8` workers.
 
 ## `HyperionWorld` (8-Phase Deterministic Engine)
