@@ -20,6 +20,7 @@ pub mod living_terrain;
 pub mod lumen_atmosphere;
 pub mod lumen_v2;
 pub mod noosphere_checkpoint;
+pub mod noosphere_learning;
 pub mod noosphere_neural;
 pub mod noosphere_telemetry;
 pub mod parallel;
