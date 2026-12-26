@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 
 pub mod aegis;
+pub mod agent_budget;
 pub mod boss_engine;
 pub mod cataclysm;
 pub mod chunk;
@@ -10,6 +11,7 @@ pub mod content_pack;
 pub mod ecosystem;
 pub mod frame;
 pub mod genesis;
+pub mod hereditas;
 pub mod infinitum_expedition;
 pub mod kinetic;
 pub mod kinetic_bodies;
@@ -17,6 +19,9 @@ pub mod kinetics_v2;
 pub mod living_terrain;
 pub mod lumen_atmosphere;
 pub mod lumen_v2;
+pub mod noosphere_checkpoint;
+pub mod noosphere_neural;
+pub mod noosphere_telemetry;
 pub mod parallel;
 pub mod projectiles;
 pub mod render_cache;
