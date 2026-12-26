@@ -22,6 +22,7 @@ int main() {
     assert(s.tick == 1ULL);
     auto ck = rt.encode_checkpoint();
     assert(!ck.empty());
+    assert(rt.restore_checkpoint(ck));
     std::printf("NOOSPHERE_CPP_ABI_PASS tick=%llu checkpoint_bytes=%zu\n",
                 static_cast<unsigned long long>(s.tick), ck.size());
     return 0;

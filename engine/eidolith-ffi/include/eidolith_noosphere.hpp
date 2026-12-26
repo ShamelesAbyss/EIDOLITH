@@ -52,6 +52,11 @@ public:
         return buf;
     }
 
+    bool restore_checkpoint(const std::vector<uint8_t>& bytes) {
+        return eidolith_noosphere_restore_checkpoint_v1(handle_, bytes.data(), bytes.size()) ==
+               EIDOLITH_NOOSPHERE_ERR_OK;
+    }
+
 private:
     EidolithNoosphereHandle* handle_ = nullptr;
 };

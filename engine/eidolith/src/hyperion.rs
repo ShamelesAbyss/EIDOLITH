@@ -141,16 +141,33 @@ struct QueueState {
     panicked: bool,
 }
 
+#[derive(Default)]
+struct BatchProgress {
+    completed: usize,
+    cancelled: bool,
+    panicked: bool,
+}
+
 /// RAII guard guaranteeing every dispatched batch chunk signals completion even on
 /// panic or queue cancellation drop, eliminating any possibility of condvar deadlock.
+/// When unwinding from a worker panic, `pool_state.panicked` is recorded BEFORE
+/// notifying `done` so the caller never misclassifies a panic as `Cancelled`.
 struct BatchChunkGuard {
-    done: Arc<(Mutex<(usize, Vec<(usize, usize)>, bool)>, Condvar)>,
+    done: Arc<(Mutex<BatchProgress>, Condvar)>,
+    pool_state: Arc<(Mutex<QueueState>, Condvar)>,
     completed: bool,
 }
 
 impl BatchChunkGuard {
-    fn new(done: Arc<(Mutex<(usize, Vec<(usize, usize)>, bool)>, Condvar)>) -> Self {
-        Self { done, completed: false }
+    fn new(
+        done: Arc<(Mutex<BatchProgress>, Condvar)>,
+        pool_state: Arc<(Mutex<QueueState>, Condvar)>,
+    ) -> Self {
+        Self {
+            done,
+            pool_state,
+            completed: false,
+        }
     }
     fn mark_done(mut self) {
         self.completed = true;
@@ -160,9 +177,20 @@ impl BatchChunkGuard {
 impl Drop for BatchChunkGuard {
     fn drop(&mut self) {
         if !self.completed {
-            if let Ok(mut g) = self.done.0.lock() {
-                g.0 += 1;
-                g.2 = true;
+            let panicking = std::thread::panicking();
+            if panicking {
+                if let Ok(mut s) = self.pool_state.0.lock() {
+                    s.panicked = true;
+                    self.pool_state.1.notify_all();
+                }
+                if let Ok(mut d) = self.done.0.lock() {
+                    d.completed += 1;
+                    d.panicked = true;
+                    self.done.1.notify_all();
+                }
+            } else if let Ok(mut d) = self.done.0.lock() {
+                d.completed += 1;
+                d.cancelled = true;
                 self.done.1.notify_all();
             }
         }
@@ -216,38 +244,38 @@ impl HyperionExecutor {
         })
     }
 
-    /// Recover from a prior worker panic by joining finished threads and respawning workers.
+    /// Recover from a prior worker panic by draining all existing worker threads
+    /// and respawning a clean worker generation.
     pub fn recover_workers(&mut self) -> Result<(), HyperionError> {
         if self.workers == 1 {
             return Ok(());
         }
-        let mut alive = Vec::with_capacity(self.workers);
+        {
+            let mut s = self.state.0.lock().map_err(|_| HyperionError::WorkerPanicked)?;
+            s.shutdown = true;
+            s.queue.clear();
+            self.state.1.notify_all();
+        }
         for h in self.handles.drain(..) {
-            if h.is_finished() {
-                let _ = h.join();
-            } else {
-                alive.push(h);
-            }
+            let _ = h.join();
         }
         {
             let mut s = self.state.0.lock().map_err(|_| HyperionError::WorkerPanicked)?;
-            if s.shutdown {
-                return Err(HyperionError::ExecutorShutdown);
-            }
+            s.shutdown = false;
             s.panicked = false;
             s.cancelled = false;
             s.queue.clear();
         }
-        let needed = self.workers.saturating_sub(alive.len());
-        for i in 0..needed {
+        let mut fresh = Vec::with_capacity(self.workers);
+        for i in 0..self.workers {
             let st = Arc::clone(&self.state);
             let h = thread::Builder::new()
                 .name(format!("hyperion-r{i}"))
                 .spawn(move || worker_loop(st))
                 .map_err(|_| HyperionError::InvalidWorkerCount)?;
-            alive.push(h);
+            fresh.push(h);
         }
-        self.handles = alive;
+        self.handles = fresh;
         Ok(())
     }
 
@@ -379,7 +407,7 @@ impl HyperionExecutor {
         let chunk_size = (n + chunk_count - 1) / chunk_count;
         let f_arc = Arc::new(f);
         let results_slot: Arc<Mutex<Vec<(usize, Vec<R>)>>> = Arc::new(Mutex::new(Vec::with_capacity(chunk_count)));
-        let done_pair = Arc::new((Mutex::new((0usize, Vec::<(usize, usize)>::new(), false)), Condvar::new()));
+        let done_pair = Arc::new((Mutex::new(BatchProgress::default()), Condvar::new()));
         let mut jobs: Vec<BoxJob> = Vec::with_capacity(chunk_count);
 
         for ci in 0..chunk_count {
@@ -392,7 +420,7 @@ impl HyperionExecutor {
             let f_ref = Arc::clone(&f_arc);
             let res_ref = Arc::clone(&results_slot);
             let done_ref = Arc::clone(&done_pair);
-            let guard = BatchChunkGuard::new(Arc::clone(&done_pair));
+            let guard = BatchChunkGuard::new(Arc::clone(&done_pair), Arc::clone(&self.state));
             jobs.push(Box::new(move || {
                 let g_raii = guard;
                 let mut local = Vec::with_capacity(slice.len());
@@ -403,7 +431,7 @@ impl HyperionExecutor {
                     rv.push((start, local));
                 }
                 if let Ok(mut d) = done_ref.0.lock() {
-                    d.0 += 1;
+                    d.completed += 1;
                     done_ref.1.notify_all();
                 }
                 g_raii.mark_done();
@@ -413,7 +441,7 @@ impl HyperionExecutor {
         self.try_submit_batch(jobs)?;
 
         let mut g = done_pair.0.lock().map_err(|_| HyperionError::WorkerPanicked)?;
-        while g.0 < dispatched && !g.2 {
+        while g.completed < dispatched && !g.panicked && !g.cancelled {
             {
                 let qs = self.state.0.lock().map_err(|_| HyperionError::WorkerPanicked)?;
                 if qs.panicked {
@@ -425,7 +453,10 @@ impl HyperionExecutor {
             }
             g = done_pair.1.wait(g).map_err(|_| HyperionError::WorkerPanicked)?;
         }
-        if g.2 {
+        if g.panicked {
+            return Err(HyperionError::WorkerPanicked);
+        }
+        if g.cancelled {
             let qs = self.state.0.lock().map_err(|_| HyperionError::WorkerPanicked)?;
             return Err(if qs.panicked { HyperionError::WorkerPanicked } else { HyperionError::Cancelled });
         }
@@ -464,7 +495,7 @@ impl HyperionExecutor {
         let chunk_size = (n + chunk_count - 1) / chunk_count;
         let f_arc = Arc::new(f);
         let results_slot: Arc<Mutex<Vec<(usize, Vec<R>)>>> = Arc::new(Mutex::new(Vec::with_capacity(chunk_count)));
-        let done_pair = Arc::new((Mutex::new((0usize, Vec::<(usize, usize)>::new(), false)), Condvar::new()));
+        let done_pair = Arc::new((Mutex::new(BatchProgress::default()), Condvar::new()));
         let mut jobs: Vec<BoxJob> = Vec::with_capacity(chunk_count);
         for ci in 0..chunk_count {
             let start = ci * chunk_size;
@@ -476,7 +507,7 @@ impl HyperionExecutor {
             let f_ref = Arc::clone(&f_arc);
             let res_ref = Arc::clone(&results_slot);
             let done_ref = Arc::clone(&done_pair);
-            let guard = BatchChunkGuard::new(Arc::clone(&done_pair));
+            let guard = BatchChunkGuard::new(Arc::clone(&done_pair), Arc::clone(&self.state));
             jobs.push(Box::new(move || {
                 let g_raii = guard;
                 let mut local = Vec::with_capacity(end - start);
@@ -487,7 +518,7 @@ impl HyperionExecutor {
                     rv.push((start, local));
                 }
                 if let Ok(mut d) = done_ref.0.lock() {
-                    d.0 += 1;
+                    d.completed += 1;
                     done_ref.1.notify_all();
                 }
                 g_raii.mark_done();
@@ -497,7 +528,7 @@ impl HyperionExecutor {
         self.try_submit_batch(jobs)?;
 
         let mut g = done_pair.0.lock().map_err(|_| HyperionError::WorkerPanicked)?;
-        while g.0 < dispatched && !g.2 {
+        while g.completed < dispatched && !g.panicked && !g.cancelled {
             {
                 let qs = self.state.0.lock().map_err(|_| HyperionError::WorkerPanicked)?;
                 if qs.panicked {
@@ -509,7 +540,10 @@ impl HyperionExecutor {
             }
             g = done_pair.1.wait(g).map_err(|_| HyperionError::WorkerPanicked)?;
         }
-        if g.2 {
+        if g.panicked {
+            return Err(HyperionError::WorkerPanicked);
+        }
+        if g.cancelled {
             let qs = self.state.0.lock().map_err(|_| HyperionError::WorkerPanicked)?;
             return Err(if qs.panicked { HyperionError::WorkerPanicked } else { HyperionError::Cancelled });
         }
