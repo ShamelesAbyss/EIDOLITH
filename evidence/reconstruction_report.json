@@ -1,0 +1,63 @@
+{
+  "generator": "prometheus-0.1.0",
+  "external_binary_artwork_dependencies": 0,
+  "external_rust_crates": 0,
+  "all_artifacts_bit_exact": true,
+  "argus_walk_pin_drift_px": 0.000000,
+  "argus_walk_pin_pass": true,
+  "argus_world_probe_pass": true,
+  "argus_lighting_parity_exact": true,
+  "argus_ecology_idempotent": true,
+  "argus_ai_reacted": true,
+  "artifacts": [
+    {
+      "artifact": "abyssal_tree.png",
+      "bytes": 16516,
+      "run_a_ms": 674.14,
+      "sha256": "f3d5c00f1e5947f45c2bfe26f21604f5aa5862b38e6c840e6a89332fa7b16488",
+      "bit_exact_match": true
+    },
+    {
+      "artifact": "abyssal_tree.obj",
+      "bytes": 189736,
+      "run_a_ms": 33.43,
+      "sha256": "45065b4df06526a00a62da5df9f4b3056447d8afd4a4b95b65473efcc8d731b1",
+      "bit_exact_match": true
+    },
+    {
+      "artifact": "mycelith_walk_02.png",
+      "bytes": 12668,
+      "run_a_ms": 366.61,
+      "sha256": "08a3fb1431a0ba59eae25f78c15aa39b7dc659d2dded8ae3e8a5389147aecd88",
+      "bit_exact_match": true
+    },
+    {
+      "artifact": "mycelith_contacts.json",
+      "bytes": 1527,
+      "run_a_ms": 0.05,
+      "sha256": "64f027a355957376ab4bc21fb531b11381cb6b678afdbb8fdc7f0157f7b8be7d",
+      "bit_exact_match": true
+    },
+    {
+      "artifact": "chroma_corrupted_64.rgb",
+      "bytes": 12288,
+      "run_a_ms": 26.11,
+      "sha256": "d727aab23132a485da6c50cc995c57979aa4e28dbab3d9c723f7268894d730f4",
+      "bit_exact_match": true
+    },
+    {
+      "artifact": "crystal_impact.wav",
+      "bytes": 172844,
+      "run_a_ms": 36.79,
+      "sha256": "97205f69c3ddd4b69a681c378dcd590727c46eecf7f6628c38de8b73061da789",
+      "bit_exact_match": true
+    },
+    {
+      "artifact": "sanctuary_2s.wav",
+      "bytes": 384044,
+      "run_a_ms": 117.24,
+      "sha256": "72accda731d6ba117fe77278d61e4203528457902ef49d95cb58e21286e95c13",
+      "bit_exact_match": true
+    }
+  ]
+}

@@ -1,0 +1,10 @@
+{
+  "schema": "daedalus.diorama.v1",
+  "generator": "prometheus-0.1.0",
+  "title": "bioluminescent_fungal_sanctuary",
+  "world_seed": 20261230,
+  "native_resolution": [320, 180],
+  "display_scale": 3,
+  "audio_duration_ms": 6000,
+  "spec_sha256": "7de06cab1b33bb1fc745ba1b23a790ff7f989817d2c84aa3d20f2df0755e0db6"
+}

@@ -1,0 +1,62 @@
+{
+  "clip": "mycelith_walk",
+  "scale_px_per_m": 28.72,
+  "samples": [
+    {
+      "time_ms": 0,
+      "root_px": [16.0000, 60.0000],
+      "contacts": [
+        {"id": "walk_l_cycle0", "limb": "foot_l", "local_px": [1.7231, -1.1487]}
+      ]
+    },
+    {
+      "time_ms": 100,
+      "root_px": [17.5077, 60.0000],
+      "contacts": [
+        {"id": "walk_l_cycle0", "limb": "foot_l", "local_px": [0.2154, -1.1487]}
+      ]
+    },
+    {
+      "time_ms": 200,
+      "root_px": [19.0154, 60.0000],
+      "contacts": [
+        {"id": "walk_l_cycle0", "limb": "foot_l", "local_px": [-1.2923, -1.1487]}
+      ]
+    },
+    {
+      "time_ms": 300,
+      "root_px": [20.5231, 60.0000],
+      "contacts": [
+        {"id": "walk_l_cycle0", "limb": "foot_l", "local_px": [-2.8000, -1.1487]}
+      ]
+    },
+    {
+      "time_ms": 400,
+      "root_px": [22.0308, 60.0000],
+      "contacts": [
+        {"id": "walk_r_cycle0", "limb": "foot_r", "local_px": [1.4359, -1.1487]}
+      ]
+    },
+    {
+      "time_ms": 500,
+      "root_px": [23.5385, 60.0000],
+      "contacts": [
+        {"id": "walk_r_cycle0", "limb": "foot_r", "local_px": [-0.0718, -1.1487]}
+      ]
+    },
+    {
+      "time_ms": 600,
+      "root_px": [25.0462, 60.0000],
+      "contacts": [
+        {"id": "walk_r_cycle0", "limb": "foot_r", "local_px": [-1.5795, -1.1487]}
+      ]
+    },
+    {
+      "time_ms": 700,
+      "root_px": [26.5538, 60.0000],
+      "contacts": [
+        {"id": "walk_r_cycle0", "limb": "foot_r", "local_px": [-3.0872, -1.1487]}
+      ]
+    }
+  ]
+}
